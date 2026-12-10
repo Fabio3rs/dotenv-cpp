@@ -42,7 +42,7 @@ class DotenvConan(ConanFile):
     exports_sources = (
         "VERSION", "LICENSE", "README.md", "CMakeLists.txt", "src/*",
         "include/*", "tests/*", "benchmarks/*", "cmake/*", "docs/dotenv-syntax.md",
-        "docs/modules.md",
+        "docs/modules.md", "docs/design.md",
     )
 
     def set_version(self):
@@ -113,6 +113,9 @@ class DotenvConan(ConanFile):
         self.cpp_info.includedirs = ["include/dotenv"]
         if self.settings.os in ["Linux", "FreeBSD"]:
             self.cpp_info.system_libs = ["pthread"]
+        if self.options.enable_sanitizers:
+            self.cpp_info.exelinkflags = ["-fsanitize=address,undefined"]
+            self.cpp_info.sharedlinkflags = ["-fsanitize=address,undefined"]
         self.cpp_info.set_property("cmake_file_name", "dotenv")
         self.cpp_info.set_property("cmake_target_name", "dotenv::dotenv")
         self.cpp_info.set_property("cmake_target_aliases", ["dotenv::dotenv_lib"])

@@ -41,7 +41,7 @@ class DotenvConan(ConanFile):
     exports_sources = (
         "VERSION", "LICENSE", "README.md", "CMakeLists.txt", "src/*",
         "include/*", "tests/*", "benchmarks/*", "cmake/*", "docs/dotenv-syntax.md",
-        "docs/modules.md",
+        "docs/modules.md", "docs/design.md",
     )
 
     def set_version(self):
@@ -114,8 +114,11 @@ class DotenvConan(ConanFile):
         self.cpp_info.names["cmake_find_package"] = "dotenv"
         self.cpp_info.names["cmake_find_package_multi"] = "dotenv"
 
-        # Define component for the library
-        self.cpp_info.components["dotenv_lib"].libs = ["dotenv"]
-        self.cpp_info.components["dotenv_lib"].includedirs = ["include/dotenv"]
+        component = self.cpp_info.components["dotenv_lib"]
+        component.libs = ["dotenv"]
+        component.includedirs = ["include/dotenv"]
         if self.settings.os in ["Linux", "FreeBSD"]:
-            self.cpp_info.components["dotenv_lib"].system_libs = ["pthread"]
+            component.system_libs = ["pthread"]
+        if self.options.enable_sanitizers:
+            component.exelinkflags = ["-fsanitize=address,undefined"]
+            component.sharedlinkflags = ["-fsanitize=address,undefined"]

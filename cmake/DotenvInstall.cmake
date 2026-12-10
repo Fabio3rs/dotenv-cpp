@@ -64,7 +64,7 @@ write_basic_package_version_file(
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/dotenvConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/dotenvConfigVersion.cmake"
     DESTINATION "${DOTENV_CMAKE_INSTALL_DIR}" COMPONENT development)
-install(FILES LICENSE README.md docs/dotenv-syntax.md docs/modules.md
+install(FILES LICENSE README.md docs/dotenv-syntax.md docs/modules.md docs/design.md
     DESTINATION "${DOTENV_DOC_INSTALL_DIR}" COMPONENT development)
 
 include("${CMAKE_CURRENT_LIST_DIR}/DotenvPkgConfig.cmake")

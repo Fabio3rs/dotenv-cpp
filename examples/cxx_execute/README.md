@@ -36,3 +36,8 @@ Each script can also be passed to the interpreter from its shebang. When no
 path argument is passed, the loading examples search from the process's working
 directory. Pass a path when launching from a different directory. Existing
 process variables take precedence over the fixture.
+
+With module-enabled installations of both dotenv and CppRequests,
+`cxx_execute --cxxflag=-std=c++20 --modules --auto-link cpprequests.cpp config.env`
+uses `APP_NAME` to construct a CppRequests user-agent option. It prints the
+option without issuing a network request.

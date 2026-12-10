@@ -34,10 +34,10 @@ if(NOT TARGET dotenv_lib OR DOTENV_HAS_CPP23_EXPECTED)
     add_subdirectory(modern_cpp23)
 endif()
 
-# Add these when implemented:
-# add_subdirectory(performance_simd)
-# add_subdirectory(error_handling)
-# add_subdirectory(cross_platform)
-# add_subdirectory(advanced_usage)
-
-message(STATUS "✅ Examples configured successfully")
+add_executable(dotenv_error_handling_example cpp_error_handling.cpp)
+target_link_libraries(dotenv_error_handling_example PRIVATE dotenv::dotenv)
+if(DOTENV_HAS_CPP23_EXPECTED)
+    add_executable(dotenv_expected_example cpp23_expected.cpp)
+    target_compile_features(dotenv_expected_example PRIVATE cxx_std_23)
+    target_link_libraries(dotenv_expected_example PRIVATE dotenv::dotenv)
+endif()

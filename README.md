@@ -163,6 +163,9 @@ cc main.c $(pkg-config --cflags --static --libs dotenv) -o my_app
 [public C header](include/dotenv.h) for lookup, load options, statistics and
 error codes.
 
+See [implementation and compatibility](docs/design.md) for API lifetimes,
+Windows environment behavior and upgrade notes.
+
 ## Development and testing
 
 ```sh
