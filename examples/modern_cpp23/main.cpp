@@ -19,7 +19,7 @@
 void demonstrate_cpp23_expected() {
     std::cout << "⚡ Modern C++23 std::expected Example\n\n";
 
-#if HAS_EXPECTED && defined(DOTENV_HAS_EXPECTED)
+#if DOTENV_HAS_STD_EXPECTED && __cpp_lib_expected >= 202211L
     // 1. Basic std::expected usage
     {
         std::cout << "1. 🎯 std::expected basic usage:\n";

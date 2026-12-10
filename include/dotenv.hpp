@@ -16,42 +16,16 @@
 #include <unordered_map>
 #include <utility>
 
-// C++23 std::expected support (controlled by CMake detection)
-#ifndef DOTENV_HAS_EXPECTED
-// Fallback detection if CMake didn't set it. Use feature-test macro if
-// available and check for the header as a secondary measure.
-#if defined(__has_include)
-#if __has_include(<expected>) && (defined(__cpp_lib_expected) || (__cplusplus >= 202300L))
-#define DOTENV_HAS_EXPECTED 1
-#else
-#define DOTENV_HAS_EXPECTED 0
-#endif
-#else
-#define DOTENV_HAS_EXPECTED 0
-#endif
-#endif
-
-// Carefully enable std::expected only when both the build system claims
-// support (DOTENV_HAS_EXPECTED) and the header/feature test is actually
-// available in this compilation environment. This avoids mismatches when
-// CMake detection is optimistic but the standard library doesn't provide
-// the expected implementation for this toolchain.
-#if defined(DOTENV_HAS_EXPECTED) && (DOTENV_HAS_EXPECTED)
-#if defined(__has_include)
-#if __has_include(<expected>) && (defined(__cpp_lib_expected) || (__cplusplus >= 202300L))
+// Detect optional header adapters in the consumer's language mode.
+#include <version>
+#if defined(__cpp_lib_expected) && __cpp_lib_expected >= 202202L
 #include <expected>
 #define DOTENV_HAS_STD_EXPECTED 1
 #else
-/* Header missing or feature macro not present */
 #define DOTENV_HAS_STD_EXPECTED 0
 #endif
-#else
-/* Conservative fallback: if DOTENV_HAS_EXPECTED is set but we
-   can't test for header presence, assume not available. */
-#define DOTENV_HAS_STD_EXPECTED 0
-#endif
-#else
-#define DOTENV_HAS_STD_EXPECTED 0
+#ifndef DOTENV_HAS_EXPECTED
+#define DOTENV_HAS_EXPECTED DOTENV_HAS_STD_EXPECTED
 #endif
 
 // Include SIMD header if available
@@ -162,6 +136,16 @@ load_simd_legacy(std::string_view path = ".env",
 // ==== Modern Load API (Primary Interface) ====
 
 #if DOTENV_HAS_STD_EXPECTED
+namespace detail {
+inline std::expected<int, dotenv_error>
+expected_load(std::pair<dotenv_error, int> result) noexcept {
+    if (result.first != dotenv_error::success) {
+        return std::unexpected(result.first);
+    }
+    return result.second;
+}
+} // namespace detail
+
 /**
  * @brief Load environment variables from file with modern type-safe API
  * (C++23+)
@@ -172,19 +156,22 @@ load_simd_legacy(std::string_view path = ".env",
  * @note This is the preferred modern interface with type-safe configuration
  * @note Requires C++23 and std::expected support
  */
-std::expected<int, dotenv::dotenv_error>
-load(std::string_view path, const load_options &options = {}) noexcept;
+inline std::expected<int, dotenv_error>
+load(std::string_view path, const load_options &options = {}) noexcept {
+    return detail::expected_load(load_legacy(path, options));
+}
 
-/**
- * @brief Modern std::expected-based traditional backend
- */
-std::expected<int, dotenv::dotenv_error>
-load_traditional(std::string_view path,
-                 const load_options &options = {}) noexcept;
+/** @brief Expected-based traditional backend adapter. */
+inline std::expected<int, dotenv_error>
+load_traditional(std::string_view path, const load_options &options = {}) noexcept {
+    return detail::expected_load(load_traditional_legacy(path, options));
+}
 
 #ifdef DOTENV_SIMD_ENABLED
-std::expected<int, dotenv::dotenv_error>
-load_simd(std::string_view path, const load_options &options = {}) noexcept;
+inline std::expected<int, dotenv_error>
+load_simd(std::string_view path, const load_options &options = {}) noexcept {
+    return detail::expected_load(load_simd_legacy(path, options));
+}
 #endif
 #endif // DOTENV_HAS_STD_EXPECTED
 
@@ -489,7 +476,13 @@ inline T value_required(std::string_view key) {
  * @return std::expected<std::string, dotenv_error> containing value or error
  * @note Enhanced C++23 API with modern error handling
  */
-std::expected<std::string, dotenv_error> value_expected(std::string_view key);
+inline std::expected<std::string, dotenv_error>
+value_expected(std::string_view key) {
+    if (auto found = try_value(key)) {
+        return std::move(*found);
+    }
+    return std::unexpected(dotenv_error::key_not_found);
+}
 
 /**
  * @brief Get required numeric value with std::expected (C++23+)

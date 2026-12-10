@@ -251,19 +251,12 @@ target_include_directories(dotenv_lib
         $<INSTALL_INTERFACE:include>
 )
 
-# Use detected C++ standard
-if(DOTENV_DETECTED_CXX_STANDARD EQUAL 23)
-    target_compile_features(dotenv_lib PUBLIC cxx_std_23)
-else()
-    target_compile_features(dotenv_lib PUBLIC cxx_std_20)
-endif()
-
-# Configure C++23 features if detected
-if(DOTENV_HAS_EXPECTED)
-    target_compile_definitions(dotenv_lib PUBLIC DOTENV_HAS_EXPECTED=1)
-else()
-    target_compile_definitions(dotenv_lib PUBLIC DOTENV_HAS_EXPECTED=0)
-endif()
+target_compile_features(dotenv_lib PUBLIC cxx_std_20)
+set_target_properties(dotenv_lib PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+)
 
 # Add SIMD-specific compilation flags
 if(DOTENV_ENABLE_SIMD AND DOTENV_AVX2_SUPPORTED)

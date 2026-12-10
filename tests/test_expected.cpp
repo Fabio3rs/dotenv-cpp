@@ -40,6 +40,7 @@ void test_api_compatibility() {
             std::cout << "   ✅ Sucesso: " << result.value()
                       << " variáveis carregadas\n";
 
+#if __cpp_lib_expected >= 202211L
             // Teste de programação funcional: transformar o valor
             auto doubled =
                 result.transform([](int count) { return count * 2; });
@@ -47,6 +48,7 @@ void test_api_compatibility() {
                 std::cout << "   📊 Transform: " << doubled.value()
                           << " (dobrado)\n";
             }
+#endif
         } else {
             std::cout << "   ❌ Erro: "
                       << dotenv_get_error_message(
@@ -54,6 +56,7 @@ void test_api_compatibility() {
                       << "\n";
         }
 
+#if __cpp_lib_expected >= 202211L
         // Teste de fallback com or_else
         auto fallback_result =
             dotenv::load("arquivo_inexistente.env", {})
@@ -67,6 +70,7 @@ void test_api_compatibility() {
                       << fallback_result.value() << " variáveis\n";
         }
 
+#endif
         // Teste de value_or
         int safe_count =
             dotenv::load("arquivo_inexistente.env", {}).value_or(0);

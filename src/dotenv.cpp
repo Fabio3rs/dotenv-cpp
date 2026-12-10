@@ -7,9 +7,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#if DOTENV_HAS_STD_EXPECTED
-#include <expected>
-#endif
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -726,43 +723,7 @@ auto dotenv::load_simd_legacy(std::string_view path,
 }
 #endif
 
-// ===== C++23 ENHANCED API IMPLEMENTATIONS =====
 
-#if DOTENV_HAS_STD_EXPECTED
-// Enhanced C++23 load API with std::expected
-std::expected<int, dotenv::dotenv_error>
-dotenv::load(std::string_view path, const load_options &options) noexcept {
-    auto res = load_legacy(path, options);
-    // load_legacy returns pair<dotenv_error, int>
-    if (res.first != dotenv::dotenv_error::success) {
-        return std::unexpected(res.first);
-    }
-    return res.second;
-}
-
-// Traditional backend (C++23 enhanced API)
-std::expected<int, dotenv::dotenv_error>
-dotenv::load_traditional(std::string_view path,
-                         const load_options &options) noexcept {
-    auto res = load_traditional_legacy(path, options);
-    if (res.first != dotenv::dotenv_error::success) {
-        return std::unexpected(res.first);
-    }
-    return res.second;
-}
-
-#ifdef DOTENV_SIMD_ENABLED
-// SIMD backend (C++23 enhanced API)
-std::expected<int, dotenv::dotenv_error>
-dotenv::load_simd(std::string_view path, const load_options &options) noexcept {
-    auto res = load_simd_legacy(path, options);
-    if (res.first != dotenv::dotenv_error::success) {
-        return std::unexpected(res.first);
-    }
-    return res.second;
-}
-#endif
-#endif // DOTENV_HAS_STD_EXPECTED
 
 // Deprecated C-style int wrappers (forward to raw implementations)
 int dotenv::load(std::string_view path, int replace,
@@ -845,15 +806,7 @@ void dotenv::save_to_file(std::string_view path) {
     }
 }
 
-#if DOTENV_HAS_STD_EXPECTED
-std::expected<std::string, dotenv::dotenv_error>
-dotenv::value_expected(std::string_view key) {
-    if (auto found = try_value(key)) {
-        return std::move(*found);
-    }
-    return std::unexpected(dotenv::dotenv_error::key_not_found);
-}
-#endif // DOTENV_HAS_STD_EXPECTED
+
 
 // ===== LEGACY API COMPATIBILITY WRAPPERS =====
 // Note: The load() and load_traditional() functions with int/bool parameters
