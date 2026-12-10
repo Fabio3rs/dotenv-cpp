@@ -23,13 +23,21 @@ target_compile_features(test_process_env PRIVATE cxx_std_20)
 
 # Main test suite with gtest
 add_executable(dotenv_tests ${TEST_SOURCES})
-target_link_libraries(dotenv_tests dotenv_lib ${DOTENV_GTEST_MAIN})
+target_link_libraries(dotenv_tests dotenv::dotenv GTest::gtest_main)
 target_compile_features(dotenv_tests PRIVATE cxx_std_${DOTENV_DETECTED_CXX_STANDARD})
 
 foreach(target test_expected test_expected_advanced)
     target_compile_features(${target} PRIVATE cxx_std_${DOTENV_DETECTED_CXX_STANDARD})
 endforeach()
+if(WIN32 AND DOTENV_BUILD_SHARED)
+    foreach(target dotenv_tests test_expected test_expected_advanced test_process_env)
+        set_property(TARGET ${target} PROPERTY
+            RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
+    endforeach()
+endif()
 gtest_discover_tests(dotenv_tests)
+add_test(NAME dotenv_process_environment
+    COMMAND test_process_env "${CMAKE_CURRENT_SOURCE_DIR}/test.env")
 
 if(DOTENV_BUILD_MODULES)
     add_executable(dotenv_module_test

@@ -1,16 +1,16 @@
 #include "dotenv.h"
 #include "dotenv.hpp"
+#include "process_environment.hpp"
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <thread>
-#include <unistd.h>
 
 class DotenvTest : public ::testing::Test {
   protected:
     void SetUp() override {
         // Create unique test directory per process to avoid conflicts
-        auto pid = static_cast<unsigned long>(::getpid());
+        auto pid = test_environment::pid();
         auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
         test_dir =
             std::filesystem::temp_directory_path() /
@@ -213,8 +213,8 @@ TEST_F(DotenvTest, OptionalAPI) {
 
 TEST_F(DotenvTest, CrossPlatformConsistency) {
     // Limpar variável que pode existir de outros testes
-    unsetenv("REPLACE_TEST");
-    unsetenv("NEW_REPLACE_TEST");
+    test_environment::unset("REPLACE_TEST");
+    test_environment::unset("NEW_REPLACE_TEST");
 
     // Testar semântica consistente de replace entre POSIX e Windows
 
@@ -356,7 +356,7 @@ TEST_F(DotenvTest, ProcessLoadPreservesExistingValuesAndOnlyAppliesFileKeys) {
     const auto staged = test_prefix + "FLOAT";
     const auto new_key = test_prefix + "INVALID";
     dotenv::unset(new_key);
-    ASSERT_EQ(setenv(existing.c_str(), "", 1), 0);
+    ASSERT_EQ(test_environment::set(existing.c_str(), ""), 0);
     {
         std::ofstream file(test_env_file);
         file << existing << "=from-file\n";
@@ -370,25 +370,25 @@ TEST_F(DotenvTest, ProcessLoadPreservesExistingValuesAndOnlyAppliesFileKeys) {
     EXPECT_EQ(count, 3);
     EXPECT_EQ(dotenv::try_value(existing), std::optional<std::string>(""));
     EXPECT_STREQ(dotenv_get(existing.c_str(), "missing"), "");
-    EXPECT_STREQ(std::getenv(existing.c_str()), "");
+    EXPECT_EQ(test_environment::get(existing.c_str()), "");
     EXPECT_EQ(dotenv::value(new_key), "last");
-    EXPECT_STREQ(std::getenv(new_key.c_str()), "last");
-    EXPECT_EQ(std::getenv(staged.c_str()), nullptr);
+    EXPECT_EQ(test_environment::get(new_key.c_str()), "last");
+    EXPECT_EQ(test_environment::get(staged.c_str()), std::nullopt);
 
-    ASSERT_EQ(setenv(new_key.c_str(), "external", 1), 0);
+    ASSERT_EQ(test_environment::set(new_key.c_str(), "external"), 0);
     EXPECT_EQ(dotenv::value(new_key), "external");
     EXPECT_EQ(dotenv::get(new_key), "external");
 
     EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
-    EXPECT_STREQ(std::getenv(existing.c_str()), "");
-    EXPECT_STREQ(std::getenv(new_key.c_str()), "external");
-    EXPECT_EQ(unsetenv(existing.c_str()), 0);
-    EXPECT_EQ(unsetenv(new_key.c_str()), 0);
+    EXPECT_EQ(test_environment::get(existing.c_str()), "");
+    EXPECT_EQ(test_environment::get(new_key.c_str()), "external");
+    EXPECT_EQ(test_environment::unset(existing.c_str()), 0);
+    EXPECT_EQ(test_environment::unset(new_key.c_str()), 0);
 }
 
 TEST_F(DotenvTest, ReplaceUpdatesTheProcessAndClearRemovesAppliedValues) {
     const auto key = test_prefix + "INT";
-    ASSERT_EQ(setenv(key.c_str(), "original", 1), 0);
+    ASSERT_EQ(test_environment::set(key.c_str(), "original"), 0);
     {
         std::ofstream file(test_env_file);
         file << key << "=replacement\n";
@@ -397,9 +397,9 @@ TEST_F(DotenvTest, ReplaceUpdatesTheProcessAndClearRemovesAppliedValues) {
     ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
               dotenv::dotenv_error::success);
     EXPECT_EQ(dotenv::value(key), "replacement");
-    EXPECT_STREQ(std::getenv(key.c_str()), "replacement");
+    EXPECT_EQ(test_environment::get(key.c_str()), "replacement");
     EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
-    EXPECT_EQ(std::getenv(key.c_str()), nullptr);
+    EXPECT_EQ(test_environment::get(key.c_str()), std::nullopt);
     EXPECT_FALSE(dotenv::contains(key));
 }
 
@@ -426,15 +426,15 @@ TEST_F(DotenvTest, IsolatedParsingAndDiscovery) {
     EXPECT_EQ(dotenv::dotenv_values(file_path), parsed);
     EXPECT_EQ(dotenv::value(key), "123");
     EXPECT_FALSE(dotenv::contains(new_key));
-    EXPECT_EQ(std::getenv(key.c_str()), nullptr);
+    EXPECT_EQ(test_environment::get(key.c_str()), std::nullopt);
 
     EXPECT_FALSE(dotenv::load_dotenv(dir / "missing.env"));
-    ASSERT_EQ(setenv(key.c_str(), "existing", 1), 0);
+    ASSERT_EQ(test_environment::set(key.c_str(), "existing"), 0);
     ASSERT_TRUE(dotenv::load_dotenv(file_path));
     EXPECT_EQ(dotenv::value(key), "existing");
-    EXPECT_STREQ(std::getenv(new_key.c_str()), "present");
+    EXPECT_EQ(test_environment::get(new_key.c_str()), "present");
     ASSERT_TRUE(dotenv::load_dotenv(file_path, true));
-    EXPECT_STREQ(std::getenv(key.c_str()), "file");
+    EXPECT_EQ(test_environment::get(key.c_str()), "file");
     EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
 }
 
@@ -470,7 +470,7 @@ TEST_F(DotenvTest, ExpansionUsesTheRequestedPrecedence) {
     const auto source = test_prefix + "INT";
     const auto derived = test_prefix + "FLOAT";
     const auto bare = test_prefix + "BARE";
-    ASSERT_EQ(setenv(source.c_str(), "", 1), 0);
+    ASSERT_EQ(test_environment::set(source.c_str(), ""), 0);
     {
         std::ofstream file(test_env_file);
         file << source << "=file\n"

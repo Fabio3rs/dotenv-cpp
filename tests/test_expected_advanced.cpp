@@ -1,4 +1,5 @@
 #include "dotenv.hpp"
+#include "process_environment.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -184,9 +185,9 @@ auto main() -> int {
     dotenv::unset("APP_NAME");
 
     // Clean up process environment variables as well
-    unsetenv("TEST_VAR");
-    unsetenv("ANOTHER_VAR");
-    unsetenv("APP_NAME");
+    test_environment::unset("TEST_VAR");
+    test_environment::unset("ANOTHER_VAR");
+    test_environment::unset("APP_NAME");
 
     return 0;
 }

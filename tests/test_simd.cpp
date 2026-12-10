@@ -1,11 +1,11 @@
 #include "dotenv.hpp"
+#include "process_environment.hpp"
 #include <algorithm>
 #include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <thread>
-#include <unistd.h>
 
 #ifdef DOTENV_SIMD_ENABLED
 
@@ -13,7 +13,7 @@ class SIMDTest : public ::testing::Test {
   protected:
     void SetUp() override {
         // Create unique test directory per process to avoid conflicts
-        auto pid = static_cast<unsigned long>(::getpid());
+        auto pid = test_environment::pid();
         auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
         test_dir = std::filesystem::temp_directory_path() /
                    ("dotenv_simd_test_" + std::to_string(pid) + "_" +
@@ -59,21 +59,19 @@ TEST_F(SIMDTest, LoadSIMDBasic) {
 }
 
 TEST_F(SIMDTest, LoadSIMDWithFallback) {
-    // Test that SIMD loads same data as standard load
-    dotenv::load(test_simd_file.string());
-    std::string standard_val1 = std::string(dotenv::get("SIMD_KEY1"));
-    std::string standard_val2 = std::string(dotenv::get("SIMD_KEY2"));
+    const auto path = test_simd_file.string();
+    const dotenv::load_options internal{
+        .apply_to_process = dotenv::process_env_apply::no};
+    const auto standard = dotenv::load_legacy(path, internal);
+    ASSERT_EQ(standard.first, dotenv::dotenv_error::success);
+    const auto first = dotenv::value("SIMD_KEY1");
+    const auto second = dotenv::value("SIMD_KEY2");
 
-    // Clear and load with SIMD
     dotenv::unset("SIMD_KEY1");
     dotenv::unset("SIMD_KEY2");
-
-    dotenv::load_simd(test_simd_file.string());
-    std::string simd_val1 = std::string(dotenv::get("SIMD_KEY1"));
-    std::string simd_val2 = std::string(dotenv::get("SIMD_KEY2"));
-
-    EXPECT_EQ(standard_val1, simd_val1);
-    EXPECT_EQ(standard_val2, simd_val2);
+    EXPECT_EQ(dotenv::load_simd_legacy(path, internal), standard);
+    EXPECT_EQ(dotenv::value("SIMD_KEY1"), first);
+    EXPECT_EQ(dotenv::value("SIMD_KEY2"), second);
 }
 
 TEST_F(SIMDTest, SIMDAvailabilityCheck) {

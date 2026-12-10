@@ -6,6 +6,12 @@ find_dependency(Threads)
 if(NOT TARGET dotenv::dotenv)
     include("${CMAKE_CURRENT_LIST_DIR}/dotenvTargets.cmake")
 endif()
+# Older CMake tries to resolve C++ feature names even in a C-only project.
+# C++ consumers enable their language before importing the target.
+if(CMAKE_VERSION VERSION_LESS 3.20 AND NOT CMAKE_CXX_COMPILER_LOADED)
+    set_property(TARGET dotenv::dotenv PROPERTY INTERFACE_COMPILE_FEATURES "")
+endif()
+
 if(NOT TARGET dotenv::dotenv_lib)
     add_library(dotenv::dotenv_lib INTERFACE IMPORTED)
     set_property(TARGET dotenv::dotenv_lib PROPERTY

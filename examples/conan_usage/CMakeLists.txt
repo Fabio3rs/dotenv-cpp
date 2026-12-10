@@ -1,14 +1,16 @@
 cmake_minimum_required(VERSION 3.15)
 project(dotenv_conan_example)
 
-# Find the dotenv package
-find_package(dotenv REQUIRED)
+# Standalone builds use the Conan-provided package config.
+if(NOT TARGET dotenv::dotenv)
+    find_package(dotenv CONFIG REQUIRED)
+endif()
 
 # Create executable
 add_executable(dotenv_example main.cpp)
 
 # Link dotenv library
-target_link_libraries(dotenv_example PRIVATE dotenv::dotenv_lib)
+target_link_libraries(dotenv_example PRIVATE dotenv::dotenv)
 
 # Use detected C++ standard or fallback
 if(DEFINED DOTENV_DETECTED_CXX_STANDARD AND DOTENV_DETECTED_CXX_STANDARD EQUAL 23)

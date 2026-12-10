@@ -1,0 +1,157 @@
+name: C and C++ CI
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  conventional:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: GCC C++20 static, os: ubuntu-24.04, cc: gcc, cxx: g++, shared: 'OFF', cpp23: 'OFF' }
+          - { name: GCC C++23 shared, os: ubuntu-24.04, cc: gcc, cxx: g++, shared: 'ON', cpp23: 'ON' }
+          - { name: Clang C++20 static, os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, shared: 'OFF', cpp23: 'OFF' }
+          - { name: GCC ARM64, os: ubuntu-24.04-arm, cc: gcc, cxx: g++, shared: 'OFF', cpp23: 'OFF' }
+          - { name: AppleClang ARM64 shared, os: macos-15, cc: clang, cxx: clang++, shared: 'ON', cpp23: 'OFF' }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgtest-dev pkg-config
+      - if: matrix.cc == 'clang-18'
+        run: sudo apt-get install -y clang-18
+      - name: Build and test including relocated consumers
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DDOTENV_ENABLE_TESTS=ON -DDOTENV_BUILD_SHARED=${{ matrix.shared }} \
+            -DDOTENV_ENABLE_CPP23_TESTS=${{ matrix.cpp23 }} -DDOTENV_FORCE_CPP23=${{ matrix.cpp23 }}
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+  windows:
+    name: MSVC ${{ matrix.shared == 'ON' && 'shared' || 'static' }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        shared: ['OFF', 'ON']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test including relocated consumers
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDOTENV_ENABLE_TESTS=ON -DDOTENV_BUILD_SHARED=${{ matrix.shared }}
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Build ZIP
+        run: cpack --config build/CPackConfig.cmake -C Release -G ZIP -B artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dotenv-windows-shared-${{ matrix.shared }}
+          path: artifacts/*.zip
+
+  minimum-cmake:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select CMake 3.18
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cmake"
+          "$RUNNER_TEMP/cmake/bin/pip" install cmake==3.18.4.post1
+          echo "$RUNNER_TEMP/cmake/bin" >> "$GITHUB_PATH"
+          sudo apt-get update && sudo apt-get install -y ninja-build libgtest-dev pkg-config
+      - run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DDOTENV_ENABLE_TESTS=ON -DDOTENV_ENABLE_CPP23_TESTS=OFF \
+            -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/usr/src/googletest
+          cmake --build build --parallel
+          cd build
+          ctest --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libgtest-dev clang-18 libclang-rt-18-dev
+      - run: |
+          cmake --preset dev -DDOTENV_ENABLE_SANITIZERS=ON -DDOTENV_ENABLE_SIMD=ON
+          cmake --build --preset dev --parallel
+          ctest --preset dev
+
+  modules:
+    name: Modules with ${{ matrix.cxx }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: clang-18, cxx: clang++-18, deps: 'clang-18 clang-tools-18' }
+          - { cc: gcc-14, cxx: g++-14, deps: 'g++-14' }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libgtest-dev pkg-config ${{ matrix.deps }}
+      - name: Test in-tree and relocated module consumers
+        run: cmake --workflow --preset modules
+
+  linux-packages:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: static-modules, shared: 'OFF', modules: 'ON' }
+          - { name: shared, shared: 'ON', modules: 'OFF' }
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 pkg-config
+      - name: Build DEB and TGZ
+        run: |
+          cmake --preset package -DCMAKE_INSTALL_PREFIX=/usr \
+            -DDOTENV_BUILD_SHARED=${{ matrix.shared }} \
+            -DDOTENV_BUILD_MODULES=${{ matrix.modules }}
+          cmake --build --preset package --parallel
+          cpack --config build/package/CPackConfig.cmake -B artifacts
+          tar -tzf artifacts/*.tar.gz > contents.txt
+          grep '/include/dotenv/dotenv_config.h$' contents.txt
+      - name: Install, use and remove Debian packages in a clean container
+        run: |
+          docker run --rm \
+            -v "$PWD/artifacts:/packages:ro" \
+            -v "$PWD/tests/consumers:/tests/consumers:ro" \
+            -v "$PWD/tests/packaging:/tests/packaging:ro" \
+            ubuntu:24.04 sh -ec '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends g++-14 pkg-config
+              CC=gcc-14 CXX=g++-14 /tests/packaging/debian-smoke.sh /packages'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dotenv-linux-${{ matrix.name }}
+          path: |
+            artifacts/*.deb
+            artifacts/*.tar.gz
+
+  benchmarks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build libbenchmark-dev
+      - name: Exercise file and delimiter benchmarks
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DDOTENV_ENABLE_BENCHMARKS=ON -DDOTENV_ENABLE_SIMD=ON
+          cmake --build build --parallel
+          cd build
+          benchmarks/dotenv_benchmarks --benchmark_filter='FileBenchmarkFixture|CountDispatched' --benchmark_min_time=0.02s

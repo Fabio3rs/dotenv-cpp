@@ -133,16 +133,13 @@ if(DOTENV_ENABLE_TESTS)
         find_package(GTest CONFIG QUIET)
     endif()
     if(NOT TARGET GTest::gtest_main)
-        set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-        set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-        set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+        set(gtest_force_shared_crt ON CACHE BOOL "Use the shared MSVC runtime for GoogleTest")
+        set(BUILD_GMOCK OFF CACHE BOOL "Build GoogleMock")
+        set(INSTALL_GTEST OFF CACHE BOOL "Install GoogleTest")
         FetchContent_Declare(googletest
             GIT_REPOSITORY https://github.com/google/googletest.git
-            GIT_TAG v1.14.0)
+            GIT_TAG f8d7d77c06936315286eb55f8de22cd23c188571) # v1.14.0
         FetchContent_MakeAvailable(googletest)
-        set(DOTENV_GTEST_MAIN gtest_main)
-    else()
-        set(DOTENV_GTEST_MAIN GTest::gtest_main)
     endif()
     include(GoogleTest)
     add_subdirectory(tests)
@@ -150,12 +147,19 @@ endif()
 if(DOTENV_ENABLE_BENCHMARKS)
     find_package(benchmark CONFIG QUIET)
     if(NOT TARGET benchmark::benchmark)
-        set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-        set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+        set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "Build Google Benchmark tests")
+        set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "Install Google Benchmark")
         FetchContent_Declare(benchmark
             GIT_REPOSITORY https://github.com/google/benchmark.git
-            GIT_TAG v1.8.3)
+            GIT_TAG 344117638c8ff7e239044fd0fa7085839fc03021) # v1.8.3
         FetchContent_MakeAvailable(benchmark)
+        # Benchmark 1.8.3 treats warnings as errors. Clang 23 diagnoses
+        # its use of __COUNTER__ when compiling the dependency as C++11.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+           CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 23)
+            target_compile_options(benchmark PRIVATE -Wno-c2y-extensions)
+            target_compile_options(benchmark_main PRIVATE -Wno-c2y-extensions)
+        endif()
     endif()
     add_subdirectory(benchmarks)
 endif()

@@ -1,4 +1,5 @@
 #include "dotenv.hpp"
+#include "process_environment.hpp"
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -8,7 +9,7 @@ class ModernDotenvAPITest : public ::testing::Test {
     void SetUp() override {
         // Create test directory and files
         // Garante diretório único por teste usando PID
-        auto pid = static_cast<unsigned long>(::getpid());
+        auto pid = test_environment::pid();
         test_dir = std::filesystem::temp_directory_path() /
                    ("dotenv_modern_test_" + std::to_string(pid));
         std::filesystem::create_directories(test_dir);
@@ -77,14 +78,14 @@ TEST_F(ModernDotenvAPITest, LoadWithCustomOptions) {
                               .backend = dotenv::parse_backend::traditional};
 
     // Set environment variable that should be preserved
-    setenv("APP_NAME", "ExistingApp", 1);
+    test_environment::set("APP_NAME", "ExistingApp");
 
     auto [error, result] = dotenv::load_legacy(test_env_file.string(), opts);
 
     EXPECT_EQ(error, dotenv::dotenv_error::success);
     EXPECT_GT(result, 0);
     EXPECT_EQ(dotenv::value("APP_NAME"), "TestApp"); // From internal storage
-    EXPECT_EQ(std::string(getenv("APP_NAME") ?: ""),
+    EXPECT_EQ(test_environment::get("APP_NAME"),
               "ExistingApp"); // Process env preserved
 }
 
@@ -197,7 +198,7 @@ TEST_F(ModernDotenvAPITest, TypeSafeSet) {
 
 TEST_F(ModernDotenvAPITest, ApplyInternalToProcessEnv) {
     // Clear any existing APP_NAME variable first
-    unsetenv("APP_NAME");
+    test_environment::unset("APP_NAME");
 
     // Load without applying to process env
     dotenv::load_options opts{.apply_to_process =
@@ -207,14 +208,14 @@ TEST_F(ModernDotenvAPITest, ApplyInternalToProcessEnv) {
 
     // Variable should be in internal storage but not process env
     EXPECT_EQ(dotenv::value("APP_NAME"), "TestApp");
-    EXPECT_EQ(getenv("APP_NAME"), nullptr);
+    EXPECT_EQ(test_environment::get("APP_NAME"), std::nullopt);
 
     // Apply to process env
     dotenv::apply_internal_to_process_env(dotenv::overwrite::replace);
 
     // Now should be in both
     EXPECT_EQ(dotenv::value("APP_NAME"), "TestApp");
-    EXPECT_EQ(std::string(getenv("APP_NAME") ?: ""), "TestApp");
+    EXPECT_EQ(test_environment::get("APP_NAME"), "TestApp");
 }
 
 // ==== Test Backend Selection ====
@@ -263,8 +264,10 @@ TEST_F(ModernDotenvAPITest, SaveToFile) {
 TEST_F(ModernDotenvAPITest, DeprecatedAPIStillWorks) {
     // These should work but generate deprecation warnings during compilation
 
+#ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
 
     // Test legacy load with 3 parameters
     auto [error, result] =
@@ -281,5 +284,7 @@ TEST_F(ModernDotenvAPITest, DeprecatedAPIStillWorks) {
     ASSERT_TRUE(modern_optional.has_value());
     EXPECT_EQ(*modern_optional, "TestApp");
 
+#ifdef __clang__
 #pragma clang diagnostic pop
+#endif
 }

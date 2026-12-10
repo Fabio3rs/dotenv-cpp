@@ -1,4 +1,5 @@
 #include "dotenv.hpp"
+#include "process_environment.hpp"
 #include <iostream>
 
 void test_api_compatibility() {
@@ -113,8 +114,8 @@ auto main() -> int {
     dotenv::unset("ANOTHER_VAR");
 
     // Clean up process environment variables as well
-    unsetenv("TEST_VAR");
-    unsetenv("ANOTHER_VAR");
+    test_environment::unset("TEST_VAR");
+    test_environment::unset("ANOTHER_VAR");
 
     return 0;
 }
