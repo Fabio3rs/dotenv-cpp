@@ -18,6 +18,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #ifdef DOTENV_SIMD_ENABLED
 #include "dotenv_mmap.hpp"
@@ -569,17 +570,29 @@ auto dotenv_enumerate(dotenv_iterator_t iterator, void *user_data) -> int {
         return DOTENV_ERROR_INVALID_ARGUMENT;
     }
 
-    std::lock_guard<std::mutex> lock(envMapMutex);
-
-    int count = 0;
-    for (const auto &[key, value] : envMap) {
-        if (iterator(key.c_str(), value.data.c_str(), user_data) != 0) {
-            break; // Iterator requested stop
+    try {
+        std::vector<std::pair<std::string, std::string>> snapshot;
+        {
+            std::lock_guard<std::mutex> lock(envMapMutex);
+            snapshot.reserve(envMap.size());
+            for (const auto &[key, value] : envMap) {
+                snapshot.emplace_back(key, value.data);
+            }
         }
-        count++;
-    }
 
-    return count;
+        int count = 0;
+        for (const auto &[key, value] : snapshot) {
+            if (iterator(key.c_str(), value.c_str(), user_data) != 0) {
+                break;
+            }
+            ++count;
+        }
+        return count;
+    } catch (const std::bad_alloc &) {
+        return DOTENV_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return DOTENV_ERROR_INVALID_ARGUMENT;
+    }
 }
 
 auto dotenv_clear(int clear_system) -> dotenv_error_t {

@@ -330,3 +330,23 @@ TEST_F(DotenvTest, TypedGettersValidateTheWholeValue) {
               dotenv::dotenv_error::key_not_found);
 #endif
 }
+
+TEST_F(DotenvTest, EnumerationCallbackCanUpdateStoredValues) {
+    const auto key = test_prefix + "INT";
+    const auto callback = [](const char *name, const char *value, void *data) {
+        if (name != *static_cast<const std::string *>(data)) {
+            return 0;
+        }
+        EXPECT_EQ(dotenv_set(name, "updated", 1), DOTENV_SUCCESS);
+        EXPECT_STREQ(value, "123");
+        EXPECT_EQ(dotenv::value(name), "updated");
+        return 0;
+    };
+
+    auto target = key;
+    EXPECT_GT(dotenv_enumerate(callback, &target), 0);
+    EXPECT_EQ(dotenv::value(key), "updated");
+    EXPECT_EQ(dotenv_enumerate(
+                  [](const char *, const char *, void *) { return 1; }, nullptr),
+              0);
+}

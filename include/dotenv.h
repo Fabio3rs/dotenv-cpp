@@ -186,7 +186,10 @@ typedef int (*dotenv_iterator_t)(const char *key, const char *value,
                                  void *user_data);
 
 /**
- * @brief Enumerate all loaded environment variables
+ * @brief Enumerate a snapshot of the internally stored variables
+ * @note The callback may call other dotenv functions. Its key and value
+ * pointers are valid for the duration of that callback. A nonzero callback
+ * result stops iteration and the stopping entry is excluded from the count.
  * @param iterator Function to call for each variable
  * @param user_data Pointer passed to iterator function
  * @return Number of variables enumerated, or negative error code
