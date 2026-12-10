@@ -402,3 +402,38 @@ TEST_F(DotenvTest, ReplaceUpdatesTheProcessAndClearRemovesAppliedValues) {
     EXPECT_EQ(std::getenv(key.c_str()), nullptr);
     EXPECT_FALSE(dotenv::contains(key));
 }
+
+TEST_F(DotenvTest, IsolatedParsingAndDiscovery) {
+    const auto key = test_prefix + "INT";
+    const auto new_key = test_prefix + "FILE_ONLY";
+    const auto dir = test_dir / "config dir";
+    const auto child = dir / "app" / "nested";
+    const auto file_path = dir / ".env";
+    std::filesystem::create_directories(child);
+
+    const std::string text = "\xEF\xBB\xBF" + key + "=file\r\n" +
+                             new_key + "=present";
+    {
+        std::ofstream file(file_path, std::ios::binary);
+        file << text;
+    }
+
+    EXPECT_EQ(dotenv::find_dotenv(child), file_path);
+    EXPECT_TRUE(dotenv::find_dotenv(child, "missing.env").empty());
+    const auto parsed = dotenv::parse_values(text);
+    EXPECT_EQ(parsed.at(key), "file");
+    EXPECT_EQ(parsed.at(new_key), "present");
+    EXPECT_EQ(dotenv::dotenv_values(file_path), parsed);
+    EXPECT_EQ(dotenv::value(key), "123");
+    EXPECT_FALSE(dotenv::contains(new_key));
+    EXPECT_EQ(std::getenv(key.c_str()), nullptr);
+
+    EXPECT_FALSE(dotenv::load_dotenv(dir / "missing.env"));
+    ASSERT_EQ(setenv(key.c_str(), "existing", 1), 0);
+    ASSERT_TRUE(dotenv::load_dotenv(file_path));
+    EXPECT_EQ(dotenv::value(key), "existing");
+    EXPECT_STREQ(std::getenv(new_key.c_str()), "present");
+    ASSERT_TRUE(dotenv::load_dotenv(file_path, true));
+    EXPECT_STREQ(std::getenv(key.c_str()), "file");
+    EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
+}

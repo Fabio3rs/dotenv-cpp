@@ -1,6 +1,7 @@
 #include "dotenv.hpp"
 #include "dotenv.h"
 #include "dotenv_types.h"
+#include "dotenv_parser.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
@@ -167,123 +168,9 @@ env_map) { for (char **env = environ; *env; env++) { std::string env_line(*env);
 */
 #endif
 
-template <class StrType = std::string>
-static auto split_once(std::string_view strview, std::string_view delimiter)
-    -> std::pair<StrType, StrType> {
-    size_t pos = strview.find(delimiter);
-    if (pos == std::string_view::npos) {
-        return {StrType(strview), StrType("")}; // Nenhum delimitador encontrado
-    }
-    return {StrType(strview.substr(0, pos)),
-            StrType(strview.substr(pos + delimiter.size()))};
-}
-
-// Função para remover espaços em branco no início e fim
-static auto trim(std::string_view str) -> std::string_view {
-    const auto start = str.find_first_not_of(" \t\r\n");
-    if (start == std::string_view::npos) {
-        return {};
-    }
-    const auto end = str.find_last_not_of(" \t\r\n");
-    return str.substr(start, end - start + 1);
-}
-
-// Função para processar aspas e escape básico
-static auto process_quoted_value(std::string_view value) -> std::string {
-    auto trimmed = trim(value);
-
-    // Se não tem aspas, retorna como está
-    if (trimmed.size() < 2) {
-        return std::string(trimmed);
-    }
-
-    // Verifica se está entre aspas simples ou duplas
-    char quote_char = '\0';
-    if ((trimmed.front() == '"' && trimmed.back() == '"') ||
-        (trimmed.front() == '\'' && trimmed.back() == '\'')) {
-        quote_char = trimmed.front();
-        trimmed = trimmed.substr(1, trimmed.size() - 2); // Remove aspas
-    }
-
-    // Se não tinha aspas, retorna trimmed
-    if (quote_char == '\0') {
-        return std::string(trimmed);
-    }
-
-    // Processa escape básico apenas para aspas duplas
-    std::string result;
-    result.reserve(trimmed.size());
-
-    for (size_t i = 0; i < trimmed.size(); ++i) {
-        if (quote_char == '"' && trimmed[i] == '\\' && i + 1 < trimmed.size()) {
-            char next = trimmed[i + 1];
-            switch (next) {
-            case 'n':
-                result += '\n';
-                break;
-            case 't':
-                result += '\t';
-                break;
-            case 'r':
-                result += '\r';
-                break;
-            case '\\':
-                result += '\\';
-                break;
-            case '"':
-                result += '"';
-                break;
-            default:
-                result += '\\';
-                result += next;
-                break;
-            }
-            ++i; // Pula o próximo caractere
-        } else {
-            result += trimmed[i];
-        }
-    }
-
-    return result;
-}
-
-// Limites de segurança para evitar DoS
-static constexpr size_t MAX_LINE_LENGTH = 8192;
-static constexpr size_t MAX_KEY_LENGTH = 256;
-static constexpr size_t MAX_VALUE_LENGTH = 4096;
-
-// Threshold baseado em dados empíricos: SIMD só vale a pena para arquivos >50KB
-static constexpr size_t MIN_FILE_SIZE_FOR_SIMD =
-    static_cast<const size_t>(50U * 1024U);
-
-// Validação de chave (deve ser um identificador válido)
-static auto is_valid_key(std::string_view key) -> bool {
-    if (key.empty() || key.size() > MAX_KEY_LENGTH) {
-        return false;
-    }
-
-    const auto is_letter = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    };
-    if (!is_letter(key.front()) && key.front() != '_') {
-        return false;
-    }
-
-    // Restante deve ser alfanumérico ou underscore
-    for (size_t i = 1; i < key.size(); ++i) {
-        const char c = key[i];
-        if (!is_letter(c) && (c < '0' || c > '9') && c != '_') {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// Declaração antecipada da implementação tradicional
-static auto
-load_traditional_implementation(std::string_view path, int replace,
-                                bool apply_system_env = true) noexcept -> int;
+static int load_traditional_implementation(const std::filesystem::path &path,
+                                           int replace, bool apply_system_env)
+    noexcept;
 
 namespace {
 
@@ -295,53 +182,6 @@ struct StoredValue {
 
 std::unordered_map<std::string, StoredValue> envMap;
 std::mutex envMapMutex;
-
-using Assignments = std::unordered_map<std::string, std::string>;
-
-void parse_assignment(std::string_view line, Assignments &assignments,
-                      int &count) {
-    auto trimmed_line = trim(line);
-
-    // Early returns para filtros
-    if (trimmed_line.empty() || trimmed_line[0] == '#') {
-        return;
-    }
-
-    if (trimmed_line.size() > MAX_LINE_LENGTH) {
-        return;
-    }
-
-    // Buscar primeiro '=' - parsing simplificado e correto
-    // Aspas só importam para o VALOR, não durante a busca do '='
-    size_t eq_pos = trimmed_line.find('=');
-
-    // Early return: sem separador '='
-    if (eq_pos == std::string_view::npos) {
-        return;
-    }
-
-    auto raw_key = trim(trimmed_line.substr(0, eq_pos));
-
-    // Early return: chave inválida
-    if (!is_valid_key(raw_key)) {
-        return;
-    }
-
-    auto raw_value = trimmed_line.substr(eq_pos + 1);
-    auto processed_value = process_quoted_value(raw_value);
-    if (processed_value.find('\0') != std::string::npos) {
-        return;
-    }
-
-    // Early return: valor muito longo
-    if (processed_value.size() > MAX_VALUE_LENGTH) {
-        processed_value.resize(MAX_VALUE_LENGTH);
-    }
-
-    assignments.insert_or_assign(std::string(raw_key),
-                                 std::move(processed_value));
-    ++count;
-}
 
 // Call with envMapMutex held. Retain the staged value for explicit reapplication.
 void apply_value(const std::string &key, StoredValue &value, bool replace) {
@@ -652,59 +492,21 @@ void dotenv::apply_internal_to_process_env(overwrite overwrite_policy) {
 
 auto dotenv::load_raw(std::string_view path, int replace,
                       bool apply_system_env) noexcept -> int {
-#ifdef DOTENV_SIMD_ENABLED
-    // Auto-detecção inteligente: usar SIMD sempre que disponível
-
-    // Early return: verificar se AVX2 está disponível
-    if (!simd::is_avx2_available()) {
-        return load_traditional_implementation(path, replace, apply_system_env);
-    }
-
-    // Lambda para verificação de arquivo e otimização SIMD
-    auto try_simd_optimization = [&]() -> std::optional<int> {
-        std::filesystem::path file_path(path);
-        std::error_code error_code;
-
-        // Early return: arquivo não existe
-        if (!std::filesystem::exists(file_path, error_code) || error_code) {
-            return std::nullopt;
-        }
-
-        // Otimização baseada em dados reais: SIMD só vale a pena para arquivos
-        // >50KB Arquivos pequenos: overhead do SIMD supera os benefícios
-        auto file_size = std::filesystem::file_size(file_path, error_code);
-        if (error_code || file_size < MIN_FILE_SIZE_FOR_SIMD) {
-            return std::nullopt; // Usar implementação tradicional
-        }
-
-        // Use the legacy pair-returning SIMD API
-        auto [simd_error, simd_count] = load_simd_legacy(
-            path, {.overwrite_policy = (replace != 0) ? overwrite::replace
-                                                      : overwrite::preserve,
-                   .apply_to_process = apply_system_env ? process_env_apply::yes
-                                                        : process_env_apply::no,
-                   .backend = parse_backend::simd});
-
-        if (simd_error == dotenv_error::success) {
-            return simd_count;
-        }
-        return std::nullopt;
-    };
-
-    // Tentar otimização SIMD
-    if (auto result = try_simd_optimization()) {
-        return result.value();
-    }
-#endif
-
-    // Fallback: implementação tradicional
-    return load_traditional_implementation(path, replace, apply_system_env);
+    return load_traditional_raw(path, replace, apply_system_env);
 }
 
-// Função pública para forçar implementação tradicional (benchmarking)
 auto dotenv::load_traditional_raw(std::string_view path, int replace,
-                                  bool apply_system_env) noexcept -> int {
-    return load_traditional_implementation(path, replace, apply_system_env);
+                                  bool apply_system_env) noexcept -> int try {
+#ifdef _WIN32
+    const std::filesystem::path file_path{std::u8string(path.begin(), path.end())};
+#else
+    const std::filesystem::path file_path{path};
+#endif
+    return load_traditional_implementation(file_path, replace, apply_system_env);
+} catch (const std::bad_alloc &) {
+    return DOTENV_ERROR_OUT_OF_MEMORY;
+} catch (...) {
+    return DOTENV_ERROR_INVALID_ARGUMENT;
 }
 
 auto dotenv::load_with_status(std::string_view path, int replace,
@@ -760,29 +562,11 @@ auto dotenv::load_traditional_with_status(std::string_view path, int replace,
 }
 
 // Implementação tradicional extraída para reutilização
-static auto load_traditional_implementation(std::string_view path, int replace,
-                                            bool apply_system_env) noexcept
-    -> int {
-
+static int load_traditional_implementation(const std::filesystem::path &path,
+                                           int replace, bool apply_system_env)
+    noexcept {
     try {
-        errno = 0;
-        std::ifstream input{std::filesystem::path(path)};
-        if (!input.is_open()) {
-            return errno == EACCES || errno == EPERM
-                       ? DOTENV_ERROR_PERMISSION_DENIED
-                       : DOTENV_ERROR_FILE_NOT_FOUND;
-        }
-        int count = 0;
-        Assignments assignments;
-        for (std::string line; std::getline(input, line);) {
-            if (line.size() <= MAX_LINE_LENGTH) {
-                parse_assignment(line, assignments, count);
-            }
-        }
-        if (input.bad() || !input.eof()) {
-            return DOTENV_ERROR_INVALID_FORMAT;
-        }
-
+        auto [assignments, count] = dotenv::detail::read_values(path);
         std::lock_guard<std::mutex> lock(envMapMutex);
         for (auto &[key, data] : assignments) {
             auto existing = envMap.find(key);
@@ -819,11 +603,34 @@ static auto load_traditional_implementation(std::string_view path, int replace,
         return count;
     } catch (const std::bad_alloc &) {
         return DOTENV_ERROR_OUT_OF_MEMORY;
-    } catch (const std::system_error &) {
+    } catch (const std::system_error &error) {
+        if (error.code() == std::errc::no_such_file_or_directory ||
+            error.code() == std::errc::not_a_directory) {
+            return DOTENV_ERROR_FILE_NOT_FOUND;
+        }
+        if (error.code() == std::errc::io_error) {
+            return DOTENV_ERROR_INVALID_FORMAT;
+        }
         return DOTENV_ERROR_PERMISSION_DENIED;
     } catch (...) {
         return DOTENV_ERROR_INVALID_ARGUMENT;
     }
+}
+
+bool dotenv::load_dotenv(const std::filesystem::path &path, bool replace) {
+    const auto file = path.empty() ? find_dotenv() : path;
+    if (file.empty()) {
+        return false;
+    }
+    const int count = load_traditional_implementation(file, replace ? 1 : 0, true);
+    if (count == DOTENV_ERROR_FILE_NOT_FOUND) {
+        return false;
+    }
+    if (count < 0) {
+        throw std::runtime_error(
+            dotenv_get_error_message(static_cast<dotenv_error_t>(count)));
+    }
+    return count > 0;
 }
 
 auto dotenv::get(std::string_view key, std::string_view default_value)
@@ -869,37 +676,7 @@ auto dotenv::load_legacy(std::string_view path,
         bool apply_to_env =
             (options.apply_to_process == process_env_apply::yes);
 
-        int result = 0;
-        switch (options.backend) {
-        case parse_backend::auto_detect:
-            result = load_raw(path, replace_flag, apply_to_env);
-            break;
-        case parse_backend::traditional:
-            result = load_traditional_raw(path, replace_flag, apply_to_env);
-            break;
-#ifdef DOTENV_SIMD_ENABLED
-        case parse_backend::simd: {
-            auto [simd_error, simd_count] = load_simd_legacy(
-                path,
-                {.overwrite_policy = (replace_flag == 1) ? overwrite::replace
-                                                         : overwrite::preserve,
-                 .apply_to_process = apply_to_env ? process_env_apply::yes
-                                                  : process_env_apply::no,
-                 .backend = parse_backend::simd});
-
-            if (simd_error == dotenv::dotenv_error::success) {
-                result = simd_count;
-            } else {
-                result = load_traditional_raw(path, replace_flag, apply_to_env);
-            }
-        } break;
-#else
-        case parse_backend::simd:
-            result = load_traditional_raw(path, replace_flag, apply_to_env);
-            break;
-#endif
-        }
-
+        const int result = load_raw(path, replace_flag, apply_to_env);
         if (result < 0) {
             return {convert_error_code(result), 0};
         }
@@ -937,29 +714,7 @@ auto dotenv::load_traditional_legacy(std::string_view path,
 auto dotenv::load_simd_legacy(std::string_view path,
                               const load_options &options) noexcept
     -> std::pair<dotenv::dotenv_error, int> {
-    try {
-        int replace_flag =
-            (options.overwrite_policy == overwrite::replace) ? 1 : 0;
-        bool apply_to_env =
-            (options.apply_to_process == process_env_apply::yes);
-
-        int result = 0;
-        if (simd::is_avx2_available()) {
-            // Use traditional implementation for now - SIMD implementation
-            // needs to be updated
-            result = load_traditional_raw(path, replace_flag, apply_to_env);
-        } else {
-            result = load_traditional_raw(path, replace_flag, apply_to_env);
-        }
-
-        if (result < 0) {
-            return {convert_error_code(result), 0};
-        }
-
-        return {dotenv::dotenv_error::success, result};
-    } catch (const std::exception &) {
-        return {dotenv::dotenv_error::out_of_memory, 0};
-    }
+    return load_traditional_legacy(path, options);
 }
 #endif
 

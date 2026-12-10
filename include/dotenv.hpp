@@ -4,6 +4,7 @@
 #include "dotenv_types.h"
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <locale>
 #include <optional>
 #include <sstream>
@@ -12,6 +13,7 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 // C++23 std::expected support (controlled by CMake detection)
@@ -58,6 +60,25 @@
 #endif
 
 namespace dotenv {
+
+/// Owned assignments that can be combined with standard map operations.
+using configuration = std::unordered_map<std::string, std::string>;
+
+/// Parse assignments without reading or changing global state.
+configuration parse_values(std::string_view text);
+
+/// Read assignments without changing the process environment or stored values.
+configuration dotenv_values(const std::filesystem::path &path = ".env");
+
+/// Search from start (the current working directory by default) up to the root.
+/// Returns an empty path if the filename is absent.
+std::filesystem::path find_dotenv(const std::filesystem::path &start = {},
+                                  const std::filesystem::path &filename = ".env");
+
+/// Load an explicit path, or search upwards from the working directory.
+/// Preserves existing process variables by default. Returns false for a missing
+/// file or a file without assignments. Other errors are reported by exception.
+bool load_dotenv(const std::filesystem::path &path = {}, bool replace = false);
 
 inline void errc_to_exception(std::errc error_code, std::string_view value) {
     switch (error_code) {

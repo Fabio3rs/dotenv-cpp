@@ -228,6 +228,7 @@ endfunction()
 # Add source files - usar lista explícita em vez de GLOB_RECURSE
 set(DOTENV_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/dotenv.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/dotenv_parser.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/dotenv_mmap.cpp"
 )
 
