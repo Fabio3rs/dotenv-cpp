@@ -1,0 +1,117 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+    },
+    {
+      "name": "dev",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "DOTENV_ENABLE_TESTS": "ON",
+        "DOTENV_BUILD_EXAMPLES": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DOTENV_ENABLE_TESTS": "ON"
+      }
+    },
+    {
+      "name": "release-shared",
+      "inherits": "release",
+      "cacheVariables": { "DOTENV_BUILD_SHARED": "ON" }
+    },
+    {
+      "name": "modules",
+      "inherits": "release",
+      "cacheVariables": { "DOTENV_BUILD_MODULES": "ON" }
+    },
+    {
+      "name": "package",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DOTENV_INSTALL": "ON",
+        "DOTENV_ENABLE_TESTS": "OFF",
+        "DOTENV_ENABLE_BENCHMARKS": "OFF",
+        "DOTENV_ENABLE_SANITIZERS": "OFF",
+        "DOTENV_ENABLE_SIMD": "OFF",
+        "DOTENV_BUILD_EXAMPLES": "OFF",
+        "DOTENV_BUILD_EXE": "OFF"
+      }
+    },
+    {
+      "name": "package-modules",
+      "inherits": "package",
+      "cacheVariables": { "DOTENV_BUILD_MODULES": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "release-shared", "configurePreset": "release-shared" },
+    { "name": "modules", "configurePreset": "modules" },
+    { "name": "package", "configurePreset": "package" },
+    { "name": "package-modules", "configurePreset": "package-modules" }
+  ],
+  "testPresets": [
+    {
+      "name": "test-base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    { "name": "dev", "inherits": "test-base", "configurePreset": "dev" },
+    { "name": "release", "inherits": "test-base", "configurePreset": "release" },
+    { "name": "release-shared", "inherits": "test-base", "configurePreset": "release-shared" },
+    { "name": "modules", "inherits": "test-base", "configurePreset": "modules" }
+  ],
+  "packagePresets": [
+    { "name": "package", "configurePreset": "package" },
+    { "name": "package-modules", "configurePreset": "package-modules" }
+  ],
+  "workflowPresets": [
+    {
+      "name": "dev",
+      "steps": [
+        { "type": "configure", "name": "dev" },
+        { "type": "build", "name": "dev" },
+        { "type": "test", "name": "dev" }
+      ]
+    },
+    {
+      "name": "modules",
+      "steps": [
+        { "type": "configure", "name": "modules" },
+        { "type": "build", "name": "modules" },
+        { "type": "test", "name": "modules" }
+      ]
+    },
+    {
+      "name": "package",
+      "steps": [
+        { "type": "configure", "name": "package" },
+        { "type": "build", "name": "package" },
+        { "type": "package", "name": "package" }
+      ]
+    },
+    {
+      "name": "package-modules",
+      "steps": [
+        { "type": "configure", "name": "package-modules" },
+        { "type": "build", "name": "package-modules" },
+        { "type": "package", "name": "package-modules" }
+      ]
+    }
+  ]
+}

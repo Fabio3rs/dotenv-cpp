@@ -42,6 +42,7 @@ class DotenvConan(ConanFile):
     exports_sources = (
         "VERSION", "LICENSE", "README.md", "CMakeLists.txt", "src/*",
         "include/*", "tests/*", "benchmarks/*", "cmake/*", "docs/dotenv-syntax.md",
+        "docs/modules.md",
     )
 
     def set_version(self):

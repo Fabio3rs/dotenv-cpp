@@ -42,6 +42,7 @@ inline constexpr int version_major = DOTENV_VERSION_MAJOR;
 inline constexpr int version_minor = DOTENV_VERSION_MINOR;
 inline constexpr int version_patch = DOTENV_VERSION_PATCH;
 inline constexpr bool shared = DOTENV_BUILD_SHARED;
+inline constexpr bool has_modules = DOTENV_BUILD_MODULES;
 inline constexpr bool has_simd = DOTENV_BUILD_SIMD;
 } // namespace config
 

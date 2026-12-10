@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "revision": 1,
+  "modules": [
+    {
+      "logical-name": "dotenv",
+      "source-path": "@DOTENV_MANIFEST_SOURCE@",
+      "is-interface": true,
+      "is-std-library": false,
+      "local-arguments": {
+        "include-directories": ["@DOTENV_MANIFEST_INCLUDE@"]
+      },
+      "_dotenv": {
+        "pkg-config": "dotenv",
+        "cmake-target": "dotenv::modules",
+        "imports": []
+      }
+    }
+  ],
+  "_dotenv": {
+    "manifest-version": 1,
+    "package-version": "@PROJECT_VERSION@",
+    "cxx-standard": 20,
+    "library-type": "@DOTENV_MANIFEST_LIBRARY_TYPE@",
+    "link-note": "Link with pkg-config --libs dotenv. When you compile the interface yourself, do not also link libdotenv-modules.a."
+  }
+}

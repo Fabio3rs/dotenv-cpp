@@ -483,6 +483,17 @@ auto dotenv::load_traditional_raw(std::string_view path, int replace,
     return load_utf8(path, replace, apply_system_env);
 }
 
+auto dotenv::load_status(std::string_view path, const load_options &options)
+    noexcept -> std::pair<dotenv_error_t, int> {
+    const int result = load_utf8(
+        path, options.overwrite_policy == overwrite::replace,
+        options.apply_to_process == process_env_apply::yes, options.limits);
+    if (result < 0) {
+        return {static_cast<dotenv_error_t>(result), 0};
+    }
+    return {DOTENV_SUCCESS, result};
+}
+
 auto dotenv::load_with_status(std::string_view path, int replace,
                               bool apply_system_env) noexcept
     -> std::pair<dotenv_error_t, int> {

@@ -4,8 +4,9 @@ libdir=@DOTENV_PC_LIBDIR@
 includedir=@DOTENV_PC_INCLUDEDIR@
 datadir=@DOTENV_PC_DATADIR@
 library_type=@DOTENV_PC_LIBRARY_TYPE@
-has_modules=no
+has_modules=@DOTENV_PC_HAS_MODULES@
 has_simd=@DOTENV_PC_HAS_SIMD@
+@DOTENV_PC_MODULE_VARIABLES@
 
 Name: dotenv
 Description: @PROJECT_DESCRIPTION@

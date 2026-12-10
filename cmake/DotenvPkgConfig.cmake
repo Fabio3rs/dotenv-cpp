@@ -21,6 +21,17 @@ if(DOTENV_BUILD_SIMD)
     set(DOTENV_PC_HAS_SIMD yes)
 endif()
 
+set(DOTENV_PC_HAS_MODULES no)
+set(DOTENV_PC_MODULE_VARIABLES "")
+if(DOTENV_BUILD_MODULES)
+    set(DOTENV_PC_HAS_MODULES yes)
+    set(DOTENV_PC_MODULE_VARIABLES
+"cxx_modules_manifest=\${libdir}/dotenv.modules.json
+cxx_module_dir=${DOTENV_PC_DATADIR}/dotenv/modules
+cxx_modules=dotenv
+cxx_module_dotenv=\${cxx_module_dir}/dotenv.cppm")
+endif()
+
 set(DOTENV_PC_PRIVATE_LIBS "")
 foreach(lib IN LISTS DOTENV_CXX_RUNTIME_LIBS CMAKE_THREAD_LIBS_INIT)
     if(IS_ABSOLUTE "${lib}" OR lib MATCHES "^-")

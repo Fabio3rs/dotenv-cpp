@@ -10,6 +10,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 option(DOTENV_BUILD_SHARED "Build the shared dotenv library" OFF)
+option(DOTENV_BUILD_MODULES "Build the dotenv C++20 named module" OFF)
 option(DOTENV_INSTALL "Install the library and consumption metadata" ${DOTENV_TOP_LEVEL})
 option(DOTENV_ENABLE_TESTS "Build and register tests" OFF)
 option(DOTENV_ENABLE_CPP23_TESTS "Exercise the optional C++23 adapters in tests" ON)
@@ -105,6 +106,10 @@ if(DOTENV_ENABLE_SANITIZERS)
     target_compile_options(dotenv_lib PUBLIC
         "$<BUILD_INTERFACE:-fsanitize=address,undefined;-fno-omit-frame-pointer>")
     target_link_options(dotenv_lib PUBLIC -fsanitize=address,undefined)
+endif()
+
+if(DOTENV_BUILD_MODULES)
+    include(cmake/DotenvModules.cmake)
 endif()
 
 set(DOTENV_DETECTED_CXX_STANDARD 20)

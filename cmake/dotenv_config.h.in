@@ -7,6 +7,7 @@
 
 #cmakedefine01 DOTENV_BUILD_SHARED
 #cmakedefine01 DOTENV_BUILD_SIMD
+#cmakedefine01 DOTENV_BUILD_MODULES
 #if DOTENV_BUILD_SIMD
 #define DOTENV_SIMD_ENABLED 1
 #endif
