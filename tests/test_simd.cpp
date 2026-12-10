@@ -121,8 +121,8 @@ TEST_F(SIMDTest, SIMDLargeFile) {
 }
 
 TEST_F(SIMDTest, MappedAndBufferedSyntaxAgree) {
-    const auto path = std::filesystem::path(__FILE__).parent_path() /
-                      "fixtures" / "python-dotenv.env";
+    const auto path = std::filesystem::path(DOTENV_TEST_FIXTURE_DIR) /
+                      "python-dotenv.env";
     std::ifstream input(path, std::ios::binary);
     ASSERT_TRUE(input);
     std::ostringstream buffer;

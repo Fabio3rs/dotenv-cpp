@@ -64,7 +64,13 @@ if(NOT MODULES)
     endif()
 endif()
 
-find_program(pkg_config NAMES pkg-config pkgconf)
+if(CMAKE_HOST_WIN32)
+    # execute_process requires a native executable. Strawberry Perl puts
+    # an extensionless pkg-config script on PATH on GitHub Windows runners.
+    find_program(pkg_config NAMES pkgconf.exe pkg-config.exe)
+else()
+    find_program(pkg_config NAMES pkg-config pkgconf)
+endif()
 if(pkg_config)
     set(ENV{PKG_CONFIG_PATH} "${prefix}/${LIBDIR}/pkgconfig")
     run("${pkg_config}" --exists dotenv)

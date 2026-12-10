@@ -439,8 +439,8 @@ TEST_F(DotenvTest, IsolatedParsingAndDiscovery) {
 }
 
 TEST_F(DotenvTest, PythonDotenvSyntaxFixture) {
-    const auto fixture = std::filesystem::path(__FILE__).parent_path() /
-                         "fixtures" / "python-dotenv.env";
+    const auto fixture = std::filesystem::path(DOTENV_TEST_FIXTURE_DIR) /
+                         "python-dotenv.env";
     std::ifstream input(fixture, std::ios::binary);
     ASSERT_TRUE(input);
     std::ostringstream text;

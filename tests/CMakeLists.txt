@@ -35,6 +35,8 @@ if(WIN32 AND DOTENV_BUILD_SHARED)
             RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")
     endforeach()
 endif()
+target_compile_definitions(dotenv_tests PRIVATE
+    "DOTENV_TEST_FIXTURE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/fixtures\"")
 gtest_discover_tests(dotenv_tests)
 add_test(NAME dotenv_process_environment
     COMMAND test_process_env "${CMAKE_CURRENT_SOURCE_DIR}/test.env")
