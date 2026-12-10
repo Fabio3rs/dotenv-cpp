@@ -4,17 +4,18 @@ Conan 2.0 recipe for dotenv-cpp library.
 High-reliability C++ library for environment variable management.
 """
 
+from os.path import join
+
 from conan import ConanFile
 from conan.tools.cmake import CMakeToolchain, CMake, cmake_layout, CMakeDeps
-from conan.tools.files import copy
-from conan.errors import ConanInvalidConfiguration
+from conan.tools.files import load
 
 
 class DotenvConan(ConanFile):
     """Conan recipe for dotenv-cpp library."""
 
     name = "dotenv"
-    version = "2.0.0"
+    exports = "VERSION"
     license = "MIT"
     author = "dotenv-cpp team"
     url = "https://github.com/Fabio3rs/dotenv-cpp"
@@ -38,7 +39,13 @@ class DotenvConan(ConanFile):
         "enable_sanitizers": False
     }
 
-    exports_sources = "CMakeLists.txt", "src/*", "include/*", "tests/*", "benchmarks/*", "cmake/*"
+    exports_sources = (
+        "VERSION", "LICENSE", "README.md", "CMakeLists.txt", "src/*",
+        "include/*", "tests/*", "benchmarks/*", "cmake/*", "docs/dotenv-syntax.md",
+    )
+
+    def set_version(self):
+        self.version = load(self, join(self.recipe_folder, "VERSION")).strip()
 
     def config_options(self):
         """Configure package options based on settings."""
@@ -61,8 +68,7 @@ class DotenvConan(ConanFile):
         if self.options.enable_tests:
             self.test_requires("gtest/1.11.0")
         if self.options.enable_benchmarks:
-            # Google Benchmark will be fetched by CMake
-            pass
+            self.test_requires("benchmark/1.8.3")
 
     def layout(self):
         """Define layout for the package."""
@@ -76,6 +82,10 @@ class DotenvConan(ConanFile):
         tc = CMakeToolchain(self)
 
         # Configure options
+        tc.variables["DOTENV_BUILD_SHARED"] = self.options.shared
+        tc.variables["DOTENV_INSTALL"] = True
+        if self.options.get_safe("fPIC") is not None:
+            tc.variables["CMAKE_POSITION_INDEPENDENT_CODE"] = self.options.fPIC
         tc.variables["DOTENV_ENABLE_TESTS"] = self.options.enable_tests
         tc.variables["DOTENV_ENABLE_BENCHMARKS"] = self.options.enable_benchmarks
         tc.variables["DOTENV_ENABLE_SANITIZERS"] = self.options.enable_sanitizers
@@ -97,23 +107,11 @@ class DotenvConan(ConanFile):
         cmake = CMake(self)
         cmake.install()
 
-        # Copy license
-        copy(self, "LICENSE", src=self.source_folder, dst=self.package_folder / "licenses")
-
     def package_info(self):
-        """Define package information for consumers."""
-        # Main library component
-        self.cpp_info.components["dotenv_lib"].libs = ["dotenv_lib"]
-        self.cpp_info.components["dotenv_lib"].includedirs = ["include"]
-        self.cpp_info.components["dotenv_lib"].cppstd = "20"
-
-        # System dependencies
+        self.cpp_info.libs = ["dotenv"]
+        self.cpp_info.includedirs = ["include/dotenv"]
         if self.settings.os in ["Linux", "FreeBSD"]:
-            self.cpp_info.components["dotenv_lib"].system_libs = ["pthread"]
-
-        # Default component for backward compatibility
-        self.cpp_info.components["dotenv_lib"].set_property("cmake_target_name", "dotenv::dotenv_lib")
-
-        # Legacy names for older consumers
+            self.cpp_info.system_libs = ["pthread"]
         self.cpp_info.set_property("cmake_file_name", "dotenv")
         self.cpp_info.set_property("cmake_target_name", "dotenv::dotenv")
+        self.cpp_info.set_property("cmake_target_aliases", ["dotenv::dotenv_lib"])

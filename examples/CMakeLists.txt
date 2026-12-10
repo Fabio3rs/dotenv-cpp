@@ -30,7 +30,9 @@ add_subdirectory(basic_usage)
 add_subdirectory(cmake_integration)
 add_subdirectory(conan_usage)
 add_subdirectory(modern_cpp20)
-add_subdirectory(modern_cpp23)
+if(NOT TARGET dotenv_lib OR DOTENV_HAS_CPP23_EXPECTED)
+    add_subdirectory(modern_cpp23)
+endif()
 
 # Add these when implemented:
 # add_subdirectory(performance_simd)

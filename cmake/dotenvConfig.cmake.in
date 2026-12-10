@@ -1,20 +1,15 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+find_dependency(Threads)
 
-# Verificar se os targets já foram importados
-if(NOT TARGET dotenv::dotenv_lib)
+if(NOT TARGET dotenv::dotenv)
     include("${CMAKE_CURRENT_LIST_DIR}/dotenvTargets.cmake")
 endif()
-
-# Verificar componentes solicitados
-set(_dotenv_supported_components "")
-
-foreach(_comp ${dotenv_FIND_COMPONENTS})
-    if (NOT _comp IN_LIST _dotenv_supported_components)
-        set(dotenv_FOUND False)
-        set(dotenv_NOT_FOUND_MESSAGE "Unsupported component: ${_comp}")
-    endif()
-endforeach()
+if(NOT TARGET dotenv::dotenv_lib)
+    add_library(dotenv::dotenv_lib INTERFACE IMPORTED)
+    set_property(TARGET dotenv::dotenv_lib PROPERTY
+        INTERFACE_LINK_LIBRARIES dotenv::dotenv)
+endif()
 
 check_required_components(dotenv)

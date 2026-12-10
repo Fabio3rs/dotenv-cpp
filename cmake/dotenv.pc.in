@@ -1,0 +1,16 @@
+prefix=@DOTENV_PC_PREFIX@
+exec_prefix=${prefix}
+libdir=@DOTENV_PC_LIBDIR@
+includedir=@DOTENV_PC_INCLUDEDIR@
+datadir=@DOTENV_PC_DATADIR@
+library_type=@DOTENV_PC_LIBRARY_TYPE@
+has_modules=no
+has_simd=@DOTENV_PC_HAS_SIMD@
+
+Name: dotenv
+Description: @PROJECT_DESCRIPTION@
+URL: @PROJECT_HOMEPAGE_URL@
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}/dotenv
+Libs: -L${libdir} -ldotenv
+Libs.private:@DOTENV_PC_PRIVATE_LIBS@

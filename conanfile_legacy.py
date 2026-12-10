@@ -4,6 +4,8 @@ Conan 1.x recipe for dotenv-cpp library.
 High-reliability C++ library for environment variable management.
 """
 
+from os.path import join
+
 from conans import ConanFile, CMake, tools
 
 
@@ -11,7 +13,7 @@ class DotenvConan(ConanFile):
     """Conan recipe for dotenv-cpp library."""
 
     name = "dotenv"
-    version = "2.0.0"
+    exports = "VERSION"
     license = "MIT"
     author = "dotenv-cpp team"
     url = "https://github.com/yourusername/dotenv-cpp"
@@ -36,7 +38,13 @@ class DotenvConan(ConanFile):
     }
 
     generators = "cmake", "cmake_find_package"
-    exports_sources = "CMakeLists.txt", "src/*", "include/*", "tests/*", "benchmarks/*", "cmake/*"
+    exports_sources = (
+        "VERSION", "LICENSE", "README.md", "CMakeLists.txt", "src/*",
+        "include/*", "tests/*", "benchmarks/*", "cmake/*", "docs/dotenv-syntax.md",
+    )
+
+    def set_version(self):
+        self.version = tools.load(join(self.recipe_folder, "VERSION")).strip()
 
     def config_options(self):
         """Configure package options based on settings."""
@@ -65,6 +73,10 @@ class DotenvConan(ConanFile):
         cmake = CMake(self)
 
         # Configure options
+        cmake.definitions["DOTENV_BUILD_SHARED"] = self.options.shared
+        cmake.definitions["DOTENV_INSTALL"] = True
+        if self.options.get_safe("fPIC") is not None:
+            cmake.definitions["CMAKE_POSITION_INDEPENDENT_CODE"] = self.options.fPIC
         cmake.definitions["DOTENV_ENABLE_TESTS"] = self.options.enable_tests
         cmake.definitions["DOTENV_ENABLE_BENCHMARKS"] = self.options.enable_benchmarks
         cmake.definitions["DOTENV_ENABLE_SANITIZERS"] = self.options.enable_sanitizers
@@ -97,26 +109,12 @@ class DotenvConan(ConanFile):
 
     def package_info(self):
         """Define package information for consumers."""
-        # Main library target
-        self.cpp_info.libs = ["dotenv_lib"]
-
-        # Include directories
-        self.cpp_info.includedirs = ["include"]
-
-        # Compiler features
-        self.cpp_info.cppstd = "20"
-
-        # System dependencies
-        if self.settings.os in ["Linux", "FreeBSD"]:
-            self.cpp_info.system_libs = ["pthread"]
-
         # CMake target names for modern CMake
         self.cpp_info.names["cmake_find_package"] = "dotenv"
         self.cpp_info.names["cmake_find_package_multi"] = "dotenv"
 
         # Define component for the library
-        self.cpp_info.components["dotenv_lib"].libs = ["dotenv_lib"]
-        self.cpp_info.components["dotenv_lib"].includedirs = ["include"]
-        self.cpp_info.components["dotenv_lib"].cppstd = "20"
+        self.cpp_info.components["dotenv_lib"].libs = ["dotenv"]
+        self.cpp_info.components["dotenv_lib"].includedirs = ["include/dotenv"]
         if self.settings.os in ["Linux", "FreeBSD"]:
             self.cpp_info.components["dotenv_lib"].system_libs = ["pthread"]

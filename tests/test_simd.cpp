@@ -1,4 +1,6 @@
 #include "dotenv.hpp"
+#include <algorithm>
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -118,6 +120,31 @@ TEST_F(SIMDTest, SIMDLargeFile) {
     for (int i = 0; i < large_file_size; ++i) {
         dotenv::unset("LARGE_KEY_" + std::to_string(i));
     }
+}
+
+TEST_F(SIMDTest, MappedAndBufferedSyntaxAgree) {
+    const auto path = std::filesystem::path(__FILE__).parent_path() /
+                      "fixtures" / "python-dotenv.env";
+    std::ifstream input(path, std::ios::binary);
+    ASSERT_TRUE(input);
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    const auto text = buffer.str();
+    const auto expected = dotenv::parse_values(text);
+
+    const auto mapped = dotenv::simd::load_simd_mmap(path.string());
+    ASSERT_TRUE(mapped);
+    for (const auto &[key, value] : expected) {
+        if (value) {
+            EXPECT_EQ(mapped->at(key), *value);
+        } else {
+            EXPECT_FALSE(mapped->contains(key));
+        }
+    }
+    EXPECT_EQ(mapped->size(), expected.size() - 1);
+    EXPECT_EQ(dotenv::simd::count_lines_avx2(text),
+              static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n')));
+    EXPECT_EQ(dotenv::simd::count_lines_avx2("a,a", ','), 1u);
 }
 
 #endif // DOTENV_SIMD_ENABLED

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dotenv_config.h"
+
 #ifdef __cplusplus
 #include "dotenv.hpp"
 extern "C" {

@@ -4,7 +4,7 @@ set(TEST_SOURCES
 )
 
 # Add SIMD tests if enabled
-if(DOTENV_ENABLE_SIMD)
+if(DOTENV_BUILD_SIMD)
     list(APPEND TEST_SOURCES test_simd.cpp)
 endif()
 
@@ -23,13 +23,10 @@ target_compile_features(test_process_env PRIVATE cxx_std_20)
 
 # Main test suite with gtest
 add_executable(dotenv_tests ${TEST_SOURCES})
-target_link_libraries(dotenv_tests dotenv_lib gtest gtest_main)
+target_link_libraries(dotenv_tests dotenv_lib ${DOTENV_GTEST_MAIN})
 target_compile_features(dotenv_tests PRIVATE cxx_std_${DOTENV_DETECTED_CXX_STANDARD})
 
-# Apply same compiler flags as the main project
-if(CMAKE_CXX_FLAGS MATCHES "-stdlib=libc\\+\\+")
-    target_compile_options(dotenv_tests PRIVATE -stdlib=libc++)
-    target_link_libraries(dotenv_tests -stdlib=libc++ -lc++abi)
-endif()
-
+foreach(target test_expected test_expected_advanced)
+    target_compile_features(${target} PRIVATE cxx_std_${DOTENV_DETECTED_CXX_STANDARD})
+endforeach()
 gtest_discover_tests(dotenv_tests)

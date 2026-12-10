@@ -1,5 +1,7 @@
 #include "dotenv_mmap.hpp"
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -15,8 +17,8 @@
 namespace {
 class file_descriptor {
   public:
-    explicit file_descriptor(std::string_view filename) noexcept
-        : fd_(::open(filename.data(), O_RDONLY, 0)) {}
+    explicit file_descriptor(const char *filename) noexcept
+        : fd_(::open(filename, O_RDONLY, 0)) {}
 
     ~file_descriptor() noexcept {
         if (fd_ != -1) {
@@ -115,9 +117,10 @@ auto mapped_file::map(std::string_view filename) -> bool {
     close_impl();
 
 #ifdef _WIN32
-    // Windows implementation using CreateFileMapping
+    const std::filesystem::path path{
+        std::u8string(filename.begin(), filename.end())};
     file_handle_ =
-        CreateFileA(filename.data(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 
     if (file_handle_ == INVALID_HANDLE_VALUE) {
@@ -125,13 +128,9 @@ auto mapped_file::map(std::string_view filename) -> bool {
     }
 
     LARGE_INTEGER file_size;
-    if (!GetFileSizeEx(file_handle_, &file_size)) {
-        CloseHandle(file_handle_);
-        file_handle_ = INVALID_HANDLE_VALUE;
-        return false;
-    }
-
-    if (file_size.QuadPart > SIZE_MAX) {
+    if (!GetFileSizeEx(file_handle_, &file_size) || file_size.QuadPart < 0 ||
+        static_cast<std::uintmax_t>(file_size.QuadPart) >
+            (std::numeric_limits<std::size_t>::max)()) {
         CloseHandle(file_handle_);
         file_handle_ = INVALID_HANDLE_VALUE;
         return false;
@@ -166,7 +165,8 @@ auto mapped_file::map(std::string_view filename) -> bool {
 
 #else
     // Linux/Unix implementation using mmap with RAII wrapper
-    file_descriptor file_desc(filename);
+    const std::string path(filename);
+    file_descriptor file_desc(path.c_str());
     if (!file_desc.valid()) {
         return false;
     }
@@ -176,7 +176,9 @@ auto mapped_file::map(std::string_view filename) -> bool {
         return false;
     }
 
-    if (filest.st_size < 0) {
+    if (filest.st_size < 0 ||
+        static_cast<std::uintmax_t>(filest.st_size) >
+            std::numeric_limits<std::size_t>::max()) {
         return false;
     }
 
@@ -189,16 +191,11 @@ auto mapped_file::map(std::string_view filename) -> bool {
         return true;
     }
 
-    posix_fadvise(file_desc.get(), 0, 0, POSIX_FADV_WILLNEED);
-    posix_fadvise(file_desc.get(), 0, 0, POSIX_FADV_SEQUENTIAL);
-    data_ = ::mmap(nullptr, size_, PROT_READ, MAP_PRIVATE | MAP_POPULATE,
-                   file_desc.get(), 0);
+    data_ = ::mmap(nullptr, size_, PROT_READ, MAP_PRIVATE, file_desc.get(), 0);
     if (data_ == MAP_FAILED) {
         data_ = nullptr;
         return false;
     }
-
-    madvise(data_, size_, MADV_SEQUENTIAL);
 
     fd_ = file_desc.release(); // Take ownership
 #endif

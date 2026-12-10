@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -40,130 +41,126 @@ load_simd_legacy(std::string_view path, const load_options &options) noexcept;
 } // namespace dotenv
 
 #ifdef _WIN32
-#include <Windows.h>
-#include <codecvt>
-#include <cstdlib>
-#include <locale>
-
-// Conversão UTF-16 para UTF-8 no Windows
-static std::string utf16_to_utf8(const std::wstring &utf16_str) {
-    if (utf16_str.empty())
-        return {};
-
-    int size_needed = WideCharToMultiByte(CP_UTF8, 0, utf16_str.c_str(),
-                                          static_cast<int>(utf16_str.size()),
-                                          nullptr, 0, nullptr, nullptr);
-    if (size_needed <= 0)
-        return {};
-
-    std::string utf8_str(size_needed, 0);
-    WideCharToMultiByte(CP_UTF8, 0, utf16_str.c_str(),
-                        static_cast<int>(utf16_str.size()), utf8_str.data(),
-                        size_needed, nullptr, nullptr);
-    return utf8_str;
-}
-
-// Conversão UTF-8 para UTF-16 no Windows
-static std::wstring utf8_to_utf16(const std::string &utf8_str) {
-    if (utf8_str.empty())
-        return {};
-
-    int size_needed =
-        MultiByteToWideChar(CP_UTF8, 0, utf8_str.c_str(),
-                            static_cast<int>(utf8_str.size()), nullptr, 0);
-    if (size_needed <= 0)
-        return {};
-
-    std::wstring utf16_str(size_needed, 0);
-    MultiByteToWideChar(CP_UTF8, 0, utf8_str.c_str(),
-                        static_cast<int>(utf8_str.size()), utf16_str.data(),
-                        size_needed);
-    return utf16_str;
-}
-
-// Função utilitária portável que respeita o parâmetro replace
-static int set_env(const char *key, const char *value, int replace) {
-    if (!replace) {
-        // Verifica se a variável já existe usando Unicode
-        std::wstring wide_key = utf8_to_utf16(key);
-        wchar_t *existing_value = nullptr;
-        size_t len = 0;
-        errno_t err = _wdupenv_s(&existing_value, &len, wide_key.c_str());
-        if (err == 0 && existing_value != nullptr) {
-            free(existing_value);
-            return 0; // Não substitui se já existe
-        }
-        if (existing_value) {
-            free(existing_value);
-        }
-    }
-
-    // Usar Unicode para definir variável
-    std::wstring wide_key = utf8_to_utf16(key);
-    std::wstring wide_value = utf8_to_utf16(value);
-    return _wputenv_s(wide_key.c_str(), wide_value.c_str());
-}
-
-// Função para carregar ambiente do Windows usando Unicode
-/*
-static void load_windows_environment(std::unordered_map<std::string,
-std::string>& env_map) { wchar_t* env_strings = GetEnvironmentStringsW(); if
-(!env_strings) return;
-
-    wchar_t* current = env_strings;
-    while (*current) {
-        std::wstring env_line(current);
-
-        // Pular para próxima string
-        current += env_line.length() + 1;
-
-        // Ignorar entradas que começam com '=' (são especiais do Windows)
-        if (env_line.empty() || env_line[0] == L'=') continue;
-
-        // Encontrar separador '='
-        size_t eq_pos = env_line.find(L'=');
-        if (eq_pos == std::wstring::npos) continue;
-
-        // Extrair chave e valor
-        std::wstring key_wide = env_line.substr(0, eq_pos);
-        std::wstring value_wide = env_line.substr(eq_pos + 1);
-
-        // Converter para UTF-8
-        std::string key = utf16_to_utf8(key_wide);
-        std::string value = utf16_to_utf8(value_wide);
-
-        if (!key.empty()) {
-            env_map[key] = value;
-        }
-    }
-
-    FreeEnvironmentStringsW(env_strings);
-}
-*/
-
+#include <windows.h>
 #else
 #include <unistd.h>
-static auto set_env(const char *key, const char *value, int replace) -> int {
-    return setenv(key, value, replace);
+#endif
+
+namespace {
+
+#ifdef _WIN32
+[[noreturn]] void throw_windows_environment_error(DWORD error) {
+    throw std::system_error(static_cast<int>(error), std::system_category(),
+                            "Cannot access process environment variable");
 }
 
-// Função para carregar ambiente POSIX
-/*
-static void load_posix_environment(std::unordered_map<std::string, std::string>&
-env_map) { for (char **env = environ; *env; env++) { std::string env_line(*env);
-        size_t eq_pos = env_line.find('=');
-        if (eq_pos == std::string::npos) continue;
+std::wstring utf8_to_utf16(std::string_view text) {
+    if (text.empty()) {
+        return {};
+    }
+    if (text.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)())) {
+        throw std::length_error("Environment name or value is too long");
+    }
+    const auto length = static_cast<int>(text.size());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                         text.data(), length, nullptr, 0);
+    if (size == 0) {
+        throw_windows_environment_error(GetLastError());
+    }
+    std::wstring output(static_cast<std::size_t>(size), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                            length, output.data(), size) == 0) {
+        throw_windows_environment_error(GetLastError());
+    }
+    return output;
+}
 
-        std::string key = env_line.substr(0, eq_pos);
-        std::string value = env_line.substr(eq_pos + 1);
+std::string utf16_to_utf8(const std::wstring &text) {
+    if (text.empty()) {
+        return {};
+    }
+    const auto length = static_cast<int>(text.size());
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+                                         length, nullptr, 0, nullptr, nullptr);
+    if (size == 0) {
+        throw_windows_environment_error(GetLastError());
+    }
+    std::string output(static_cast<std::size_t>(size), '\0');
+    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+                            length, output.data(), size, nullptr, nullptr) == 0) {
+        throw_windows_environment_error(GetLastError());
+    }
+    return output;
+}
+#endif
 
-        if (!key.empty()) {
-            env_map[key] = value;
+std::optional<std::string> process_value(const std::string &key) {
+    if (key.empty() || key.find('\0') != std::string::npos) {
+        return std::nullopt;
+    }
+#ifdef _WIN32
+    const auto wide_key = utf8_to_utf16(key);
+    std::wstring value;
+    while (true) {
+        SetLastError(ERROR_SUCCESS);
+        const DWORD size = GetEnvironmentVariableW(
+            wide_key.c_str(), value.data(), static_cast<DWORD>(value.size()));
+        if (size == 0) {
+            const auto error = GetLastError();
+            if (error == ERROR_ENVVAR_NOT_FOUND) {
+                return std::nullopt;
+            }
+            if (error != ERROR_SUCCESS) {
+                throw_windows_environment_error(error);
+            }
+            return std::string{};
+        }
+        if (size < value.size()) {
+            value.resize(size);
+            return utf16_to_utf8(value);
+        }
+        value.resize(size);
+    }
+#else
+    if (const char *value = std::getenv(key.c_str())) {
+        return std::string(value);
+    }
+    return std::nullopt;
+#endif
+}
+
+void write_process_value(const std::string &key, const std::string *value) {
+#ifdef _WIN32
+    auto entry = utf8_to_utf16(key);
+    const auto wide_key = entry;
+    entry += L'=';
+    if (value != nullptr) {
+        entry += utf8_to_utf16(*value);
+    }
+    if (_wputenv(entry.c_str()) != 0) {
+        throw std::system_error(errno, std::generic_category(),
+                                "Cannot update the C runtime environment");
+    }
+    // The CRT treats an empty assignment as removal. Keep the Win32
+    // environment correct for both empty strings and actual removal.
+    if (value == nullptr || value->empty()) {
+        if (!SetEnvironmentVariableW(wide_key.c_str(),
+                                     value == nullptr ? nullptr : L"") &&
+            !(value == nullptr && GetLastError() == ERROR_ENVVAR_NOT_FOUND)) {
+            throw_windows_environment_error(GetLastError());
         }
     }
-}
-*/
+#else
+    const int result = value == nullptr ? unsetenv(key.c_str())
+                                        : setenv(key.c_str(), value->c_str(), 1);
+    if (result != 0) {
+        throw std::system_error(errno, std::generic_category(),
+                                "Cannot update process environment variable");
+    }
 #endif
+}
+
+} // namespace
 
 static int load_traditional_implementation(const std::filesystem::path &path,
                                            int replace, bool apply_system_env,
@@ -201,35 +198,14 @@ struct StoredValue {
 std::unordered_map<std::string, StoredValue> envMap;
 std::mutex envMapMutex;
 
-// Call with envMapMutex held when looking up values during resolution.
-std::optional<std::string> process_value(const std::string &key) {
-    if (key.empty() || key.find('\0') != std::string::npos) {
-        return std::nullopt;
-    }
-    if (const char *value = std::getenv(key.c_str())) {
-        return std::string(value);
-    }
-    return std::nullopt;
-}
-
-
 // Call with envMapMutex held. Retain the staged value for explicit reapplication.
 void apply_value(const std::string &key, StoredValue &value, bool replace) {
-    if (!replace && std::getenv(key.c_str()) != nullptr) {
+    if (!replace && process_value(key)) {
         value.read_from_process = true;
         return;
     }
     std::string written = value.data;
-    const int result = set_env(key.c_str(), written.c_str(), 1);
-    if (result != 0) {
-#ifdef _WIN32
-        const int error = result;
-#else
-        const int error = errno;
-#endif
-        throw std::system_error(error, std::generic_category(),
-                                "Cannot set process environment variable");
-    }
+    write_process_value(key, &written);
     value.last_written = std::move(written);
     value.read_from_process = true;
 }
@@ -417,16 +393,16 @@ auto dotenv_get_error_message(dotenv_error_t error_code) -> const char * {
 }
 
 auto dotenv_get_version(int *major, int *minor, int *patch) -> const char * {
-    static const char *version = "2.0.0";
+    static const char *version = DOTENV_VERSION;
 
     if (major != nullptr) {
-        *major = 2;
+        *major = DOTENV_VERSION_MAJOR;
     }
     if (minor != nullptr) {
-        *minor = 0;
+        *minor = DOTENV_VERSION_MINOR;
     }
     if (patch != nullptr) {
-        *patch = 0;
+        *patch = DOTENV_VERSION_PATCH;
     }
 
     return version;
@@ -469,16 +445,11 @@ auto dotenv_clear(int clear_system) -> dotenv_error_t {
         auto status = DOTENV_SUCCESS;
         for (auto it = envMap.begin(); it != envMap.end();) {
             const auto &[key, value] = *it;
-            const char *current = value.last_written ? std::getenv(key.c_str())
-                                                     : nullptr;
-            if (clear_system != 0 && current != nullptr &&
-                *value.last_written == current) {
-#ifdef _WIN32
-                const int result = set_env(key.c_str(), "", 1);
-#else
-                const int result = unsetenv(key.c_str());
-#endif
-                if (result != 0) {
+            if (clear_system != 0 && value.last_written &&
+                process_value(key) == value.last_written) {
+                try {
+                    write_process_value(key, nullptr);
+                } catch (const std::system_error &) {
                     status = DOTENV_ERROR_PERMISSION_DENIED;
                     ++it;
                     continue;
@@ -582,7 +553,7 @@ static int load_traditional_implementation(const std::filesystem::path &path,
                 continue;
             }
             auto existing = envMap.find(key);
-            if (apply_system_env && !replace && std::getenv(key.c_str())) {
+            if (apply_system_env && !replace && process_value(key)) {
                 if (existing != envMap.end()) {
                     existing->second.read_from_process = true;
                 }
@@ -762,12 +733,7 @@ auto dotenv::try_value(std::string_view key)
         return it->second.data;
     }
 
-    auto *value = getenv(key_str.c_str());
-    if (value != nullptr) {
-        return std::string(value);
-    }
-
-    return std::nullopt;
+    return process_value(key_str);
 }
 
 auto dotenv::contains(std::string_view key) -> bool {
@@ -780,7 +746,7 @@ auto dotenv::contains(std::string_view key) -> bool {
         return true;
     }
 
-    return getenv(key_str.c_str()) != nullptr;
+    return process_value(key_str).has_value();
 }
 
 void dotenv::save_to_file(std::string_view path) {
