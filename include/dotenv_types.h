@@ -57,7 +57,10 @@ enum class error_policy {
 
 /**
  * @brief Comprehensive load options structure
- * @note Replaces scattered bool/int parameters with type-safe configuration
+ * @note When applying to the process, preserve gives existing process
+ * variables priority, including empty values. Internal-only loads apply the
+ * overwrite policy to internal values. The last assignment in a file wins
+ * before the overwrite policy is applied.
  */
 struct load_options {
     overwrite overwrite_policy =

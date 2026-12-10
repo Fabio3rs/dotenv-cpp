@@ -350,3 +350,55 @@ TEST_F(DotenvTest, EnumerationCallbackCanUpdateStoredValues) {
                   [](const char *, const char *, void *) { return 1; }, nullptr),
               0);
 }
+
+TEST_F(DotenvTest, ProcessLoadPreservesExistingValuesAndOnlyAppliesFileKeys) {
+    const auto existing = test_prefix + "INT";
+    const auto staged = test_prefix + "FLOAT";
+    const auto new_key = test_prefix + "INVALID";
+    dotenv::unset(new_key);
+    ASSERT_EQ(setenv(existing.c_str(), "", 1), 0);
+    {
+        std::ofstream file(test_env_file);
+        file << existing << "=from-file\n";
+        file << new_key << "=first\n" << new_key << "=last\n";
+    }
+
+    auto [error, count] = dotenv::load_legacy(
+        test_env_file.string(),
+        {.overwrite_policy = dotenv::overwrite::preserve});
+    ASSERT_EQ(error, dotenv::dotenv_error::success);
+    EXPECT_EQ(count, 3);
+    EXPECT_EQ(dotenv::try_value(existing), std::optional<std::string>(""));
+    EXPECT_STREQ(dotenv_get(existing.c_str(), "missing"), "");
+    EXPECT_STREQ(std::getenv(existing.c_str()), "");
+    EXPECT_EQ(dotenv::value(new_key), "last");
+    EXPECT_STREQ(std::getenv(new_key.c_str()), "last");
+    EXPECT_EQ(std::getenv(staged.c_str()), nullptr);
+
+    ASSERT_EQ(setenv(new_key.c_str(), "external", 1), 0);
+    EXPECT_EQ(dotenv::value(new_key), "external");
+    EXPECT_EQ(dotenv::get(new_key), "external");
+
+    EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
+    EXPECT_STREQ(std::getenv(existing.c_str()), "");
+    EXPECT_STREQ(std::getenv(new_key.c_str()), "external");
+    EXPECT_EQ(unsetenv(existing.c_str()), 0);
+    EXPECT_EQ(unsetenv(new_key.c_str()), 0);
+}
+
+TEST_F(DotenvTest, ReplaceUpdatesTheProcessAndClearRemovesAppliedValues) {
+    const auto key = test_prefix + "INT";
+    ASSERT_EQ(setenv(key.c_str(), "original", 1), 0);
+    {
+        std::ofstream file(test_env_file);
+        file << key << "=replacement\n";
+    }
+
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
+    EXPECT_EQ(dotenv::value(key), "replacement");
+    EXPECT_STREQ(std::getenv(key.c_str()), "replacement");
+    EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
+    EXPECT_EQ(std::getenv(key.c_str()), nullptr);
+    EXPECT_FALSE(dotenv::contains(key));
+}

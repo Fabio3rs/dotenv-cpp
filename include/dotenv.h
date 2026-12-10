@@ -198,7 +198,8 @@ int dotenv_enumerate(dotenv_iterator_t iterator, void *user_data);
 
 /**
  * @brief Clear all internally stored variables
- * @param clear_system 0=keep system environment, 1=also clear from system
+ * @param clear_system 0=keep system environment, 1=remove values the library
+ * wrote to the environment if their current value still matches that write
  * @return DOTENV_SUCCESS on success, negative error code on failure
  */
 dotenv_error_t dotenv_clear(int clear_system);

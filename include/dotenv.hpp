@@ -133,8 +133,9 @@ load_simd_legacy(std::string_view path = ".env",
  * environment via setenv()
  * @note Use this when you've loaded variables with apply=process_env_apply::no
  * and want to apply them later
- * @note overwrite::replace maps to setenv(name, val, overwrite=1)
- * @note overwrite::preserve maps to setenv(name, val, overwrite=0)
+ * @note When preserving an existing process value, lookups read the process
+ * value while the original staged data remains available for a later apply.
+ * @throws std::system_error if a process environment write fails
  */
 
 // ==== Modern Load API (Primary Interface) ====

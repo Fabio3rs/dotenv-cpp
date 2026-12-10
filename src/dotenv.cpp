@@ -2,7 +2,7 @@
 #include "dotenv.h"
 #include "dotenv_types.h"
 #include <algorithm>
-#include <cctype>
+#include <cerrno>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -262,14 +262,17 @@ static auto is_valid_key(std::string_view key) -> bool {
         return false;
     }
 
-    // Primeira char deve ser letra ou underscore
-    if ((std::isalpha(key[0]) == 0) && key[0] != '_') {
+    const auto is_letter = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
+    if (!is_letter(key.front()) && key.front() != '_') {
         return false;
     }
 
     // Restante deve ser alfanumérico ou underscore
     for (size_t i = 1; i < key.size(); ++i) {
-        if ((std::isalnum(key[i]) == 0) && key[i] != '_') {
+        const char c = key[i];
+        if (!is_letter(c) && (c < '0' || c > '9') && c != '_') {
             return false;
         }
     }
@@ -284,22 +287,19 @@ load_traditional_implementation(std::string_view path, int replace,
 
 namespace {
 
-// Estrutura para armazenar valor e flag de gerenciamento
-struct ValueStruct {
+struct StoredValue {
     std::string data;
-    bool managedKey{};
-
-    ValueStruct() = default;
-    ValueStruct(std::string value, bool managed)
-        : data(std::move(value)), managedKey(managed) {}
+    std::optional<std::string> last_written;
+    bool read_from_process = false;
 };
 
-// Mapa seguro que possui a memória das strings e sincronização para threads
-std::unordered_map<std::string, ValueStruct> envMap;
+std::unordered_map<std::string, StoredValue> envMap;
 std::mutex envMapMutex;
 
-inline void processLine(std::string_view line, [[maybe_unused]] int replace,
-                        int &count) {
+using Assignments = std::unordered_map<std::string, std::string>;
+
+void parse_assignment(std::string_view line, Assignments &assignments,
+                      int &count) {
     auto trimmed_line = trim(line);
 
     // Early returns para filtros
@@ -329,23 +329,39 @@ inline void processLine(std::string_view line, [[maybe_unused]] int replace,
 
     auto raw_value = trimmed_line.substr(eq_pos + 1);
     auto processed_value = process_quoted_value(raw_value);
+    if (processed_value.find('\0') != std::string::npos) {
+        return;
+    }
 
     // Early return: valor muito longo
     if (processed_value.size() > MAX_VALUE_LENGTH) {
         processed_value.resize(MAX_VALUE_LENGTH);
     }
 
-    std::lock_guard<std::mutex> lock(envMapMutex);
-    std::string key_str(raw_key);
-    count++;
-    if (replace != 0) {
-        envMap.insert_or_assign(std::move(key_str),
-                                ValueStruct(std::move(processed_value), true));
-    } else {
-        // Se replace=false, só insere se não existir
-        envMap.emplace(std::move(key_str),
-                       ValueStruct(std::move(processed_value), true));
+    assignments.insert_or_assign(std::string(raw_key),
+                                 std::move(processed_value));
+    ++count;
+}
+
+// Call with envMapMutex held. Retain the staged value for explicit reapplication.
+void apply_value(const std::string &key, StoredValue &value, bool replace) {
+    if (!replace && std::getenv(key.c_str()) != nullptr) {
+        value.read_from_process = true;
+        return;
     }
+    std::string written = value.data;
+    const int result = set_env(key.c_str(), written.c_str(), 1);
+    if (result != 0) {
+#ifdef _WIN32
+        const int error = result;
+#else
+        const int error = errno;
+#endif
+        throw std::system_error(error, std::generic_category(),
+                                "Cannot set process environment variable");
+    }
+    value.last_written = std::move(written);
+    value.read_from_process = true;
 }
 
 } // namespace
@@ -596,34 +612,41 @@ auto dotenv_enumerate(dotenv_iterator_t iterator, void *user_data) -> int {
 }
 
 auto dotenv_clear(int clear_system) -> dotenv_error_t {
-    std::lock_guard<std::mutex> lock(envMapMutex);
-
-    if (clear_system != 0) {
-        // Clear from system environment
-        for (const auto &[key, value] : envMap) {
-            if (value.managedKey) {
+    try {
+        std::lock_guard<std::mutex> lock(envMapMutex);
+        auto status = DOTENV_SUCCESS;
+        for (auto it = envMap.begin(); it != envMap.end();) {
+            const auto &[key, value] = *it;
+            const char *current = value.last_written ? std::getenv(key.c_str())
+                                                     : nullptr;
+            if (clear_system != 0 && current != nullptr &&
+                *value.last_written == current) {
 #ifdef _WIN32
-                std::string env_str = key + "=";
-                _putenv(env_str.c_str());
+                const int result = set_env(key.c_str(), "", 1);
 #else
-                unsetenv(key.c_str());
+                const int result = unsetenv(key.c_str());
 #endif
+                if (result != 0) {
+                    status = DOTENV_ERROR_PERMISSION_DENIED;
+                    ++it;
+                    continue;
+                }
             }
+            it = envMap.erase(it);
         }
+        return status;
+    } catch (const std::bad_alloc &) {
+        return DOTENV_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return DOTENV_ERROR_INVALID_ARGUMENT;
     }
-
-    // Clear internal storage
-    envMap.clear();
-
-    return DOTENV_SUCCESS;
 }
 }
 
 void dotenv::apply_internal_to_process_env(overwrite overwrite_policy) {
     std::lock_guard<std::mutex> lock(envMapMutex);
-    int replace_flag = (overwrite_policy == overwrite::replace) ? 1 : 0;
-    for (const auto &pair : envMap) {
-        set_env(pair.first.c_str(), pair.second.data.c_str(), replace_flag);
+    for (auto &[key, value] : envMap) {
+        apply_value(key, value, overwrite_policy == overwrite::replace);
     }
 }
 
@@ -741,40 +764,66 @@ static auto load_traditional_implementation(std::string_view path, int replace,
                                             bool apply_system_env) noexcept
     -> int {
 
-    // Implementação padrão (fallback ou para arquivos pequenos)
-    std::ifstream dotenv((std::filesystem::path(path)));
-
-    if (!dotenv.is_open()) {
-        return -1;
-    }
-    int count = 0;
-
-    size_t line_number = 0;
-
-    std::string line;
-    while (std::getline(dotenv, line)) {
-        ++line_number;
-
-        // Verificação de limite de linha para evitar DoS
-        if (line.size() > MAX_LINE_LENGTH) {
-            std::cerr << "Warning: Line " << line_number
-                      << " exceeds maximum length (" << MAX_LINE_LENGTH
-                      << " chars), skipping" << '\n';
-            continue;
+    try {
+        errno = 0;
+        std::ifstream input{std::filesystem::path(path)};
+        if (!input.is_open()) {
+            return errno == EACCES || errno == EPERM
+                       ? DOTENV_ERROR_PERMISSION_DENIED
+                       : DOTENV_ERROR_FILE_NOT_FOUND;
+        }
+        int count = 0;
+        Assignments assignments;
+        for (std::string line; std::getline(input, line);) {
+            if (line.size() <= MAX_LINE_LENGTH) {
+                parse_assignment(line, assignments, count);
+            }
+        }
+        if (input.bad() || !input.eof()) {
+            return DOTENV_ERROR_INVALID_FORMAT;
         }
 
-        processLine(line, replace, count);
+        std::lock_guard<std::mutex> lock(envMapMutex);
+        for (auto &[key, data] : assignments) {
+            auto existing = envMap.find(key);
+            if (apply_system_env && !replace && std::getenv(key.c_str())) {
+                if (existing != envMap.end()) {
+                    existing->second.read_from_process = true;
+                }
+                continue;
+            }
+
+            if (existing == envMap.end()) {
+                existing = envMap.try_emplace(key).first;
+                try {
+                    existing->second.data = std::move(data);
+                    if (apply_system_env) {
+                        apply_value(key, existing->second, replace != 0);
+                    }
+                } catch (...) {
+                    envMap.erase(existing);
+                    throw;
+                }
+            } else if (replace != 0 ||
+                       (apply_system_env && existing->second.read_from_process)) {
+                StoredValue replacement{std::move(data),
+                                        existing->second.last_written};
+                if (apply_system_env) {
+                    apply_value(key, replacement, true);
+                }
+                existing->second = std::move(replacement);
+            } else if (apply_system_env) {
+                apply_value(key, existing->second, false);
+            }
+        }
+        return count;
+    } catch (const std::bad_alloc &) {
+        return DOTENV_ERROR_OUT_OF_MEMORY;
+    } catch (const std::system_error &) {
+        return DOTENV_ERROR_PERMISSION_DENIED;
+    } catch (...) {
+        return DOTENV_ERROR_INVALID_ARGUMENT;
     }
-
-    dotenv.close();
-
-    if (apply_system_env) {
-        dotenv::apply_internal_to_process_env(
-            (replace != 0) ? dotenv::overwrite::replace
-                           : dotenv::overwrite::preserve);
-    }
-
-    return count;
 }
 
 auto dotenv::get(std::string_view key, std::string_view default_value)
@@ -985,7 +1034,7 @@ auto dotenv::try_value(std::string_view key)
     std::string key_str(key);
     auto it = envMap.find(key_str);
 
-    if (it != envMap.end()) {
+    if (it != envMap.end() && !it->second.read_from_process) {
         return it->second.data;
     }
 
@@ -1003,7 +1052,7 @@ auto dotenv::contains(std::string_view key) -> bool {
     std::string key_str(key);
     auto it = envMap.find(key_str);
 
-    if (it != envMap.end()) {
+    if (it != envMap.end() && !it->second.read_from_process) {
         return true;
     }
 
@@ -1039,16 +1088,18 @@ dotenv::value_expected(std::string_view key) {
 
 void dotenv::set(std::string_view key, std::string_view value,
                  overwrite overwrite_policy) {
+    if (key.empty() || key.find('=') != std::string_view::npos ||
+        key.find('\0') != std::string_view::npos ||
+        value.find('\0') != std::string_view::npos) {
+        throw std::invalid_argument("Invalid environment variable key or value");
+    }
     std::lock_guard<std::mutex> lock(envMapMutex);
-    std::string key_str(key);
-
-    if (overwrite_policy == overwrite::replace) {
-        envMap.insert_or_assign(std::move(key_str),
-                                ValueStruct(std::string(value), true));
-    } else {
-        // Se overwrite::preserve, só insere se não existir
-        envMap.emplace(std::move(key_str),
-                       ValueStruct(std::string(value), true));
+    auto existing = envMap.find(std::string(key));
+    if (existing == envMap.end()) {
+        envMap.emplace(key, StoredValue{std::string(value), std::nullopt});
+    } else if (overwrite_policy == overwrite::replace) {
+        existing->second.data = value;
+        existing->second.read_from_process = false;
     }
 }
 
