@@ -88,7 +88,7 @@ TEST_F(ModernDotenvAPITest, LoadWithCustomOptions) {
               "ExistingApp"); // Process env preserved
 }
 
-#if defined(DOTENV_HAS_STD_EXPECTED)
+#if DOTENV_HAS_STD_EXPECTED
 TEST_F(ModernDotenvAPITest, LoadExpected) {
     auto result = dotenv::load(test_env_file.string(), {});
 
@@ -103,6 +103,7 @@ TEST_F(ModernDotenvAPITest, LoadExpectedFileNotFound) {
     EXPECT_EQ(result.error(), dotenv::dotenv_error::file_not_found);
 }
 
+#if __cpp_lib_expected >= 202211L
 TEST_F(ModernDotenvAPITest, LoadExpectedMonadicOperations) {
     auto result = dotenv::load(test_env_file.string(), {})
                       .transform([](int count) {
@@ -116,11 +117,13 @@ TEST_F(ModernDotenvAPITest, LoadExpectedMonadicOperations) {
     EXPECT_GT(*result, 0);
 }
 #endif
+#endif
 
 // ==== Test Modern Variable Access API ====
 
 TEST_F(ModernDotenvAPITest, ValueAccess) {
-    dotenv::load(test_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
 
     EXPECT_EQ(dotenv::value("APP_NAME"), "TestApp");
     EXPECT_EQ(dotenv::value("NONEXISTENT", "default"), "default");
@@ -128,7 +131,8 @@ TEST_F(ModernDotenvAPITest, ValueAccess) {
 }
 
 TEST_F(ModernDotenvAPITest, GetOrNumericTypes) {
-    dotenv::load(test_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
 
     EXPECT_EQ(dotenv::value_or<int>("PORT", 0), 8080);
     EXPECT_EQ(dotenv::value_or<double>("TIMEOUT", 0.0), 30.5);
@@ -138,7 +142,8 @@ TEST_F(ModernDotenvAPITest, GetOrNumericTypes) {
 }
 
 TEST_F(ModernDotenvAPITest, GetRequired) {
-    dotenv::load(test_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
 
     EXPECT_EQ(dotenv::value_required<int>("PORT"), 8080);
     EXPECT_EQ(dotenv::value_required<double>("TIMEOUT"), 30.5);
@@ -148,7 +153,8 @@ TEST_F(ModernDotenvAPITest, GetRequired) {
 }
 
 TEST_F(ModernDotenvAPITest, TryGet) {
-    dotenv::load(test_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
 
     auto port = dotenv::try_value<int>("PORT");
     ASSERT_TRUE(port.has_value());
@@ -158,13 +164,15 @@ TEST_F(ModernDotenvAPITest, TryGet) {
     EXPECT_FALSE(nonexistent.has_value());
 
     // Load invalid file and test parsing failure
-    dotenv::load(invalid_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(invalid_env_file.string()).first,
+              dotenv::dotenv_error::success);
     auto invalid = dotenv::try_value<int>("INVALID_NUMBER");
     EXPECT_FALSE(invalid.has_value());
 }
 
 TEST_F(ModernDotenvAPITest, TryValue) {
-    dotenv::load(test_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
 
     auto app_name = dotenv::try_value("APP_NAME");
     ASSERT_TRUE(app_name.has_value());
@@ -194,7 +202,8 @@ TEST_F(ModernDotenvAPITest, ApplyInternalToProcessEnv) {
     // Load without applying to process env
     dotenv::load_options opts{.apply_to_process =
                                   dotenv::process_env_apply::no};
-    dotenv::load(test_env_file.string(), opts);
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string(), opts).first,
+              dotenv::dotenv_error::success);
 
     // Variable should be in internal storage but not process env
     EXPECT_EQ(dotenv::value("APP_NAME"), "TestApp");
@@ -235,7 +244,8 @@ TEST_F(ModernDotenvAPITest, ForceSIMDBackend) {
 // ==== Test File Operations ====
 
 TEST_F(ModernDotenvAPITest, SaveToFile) {
-    dotenv::load(test_env_file.string());
+    ASSERT_EQ(dotenv::load_legacy(test_env_file.string()).first,
+              dotenv::dotenv_error::success);
 
     auto output_file = test_dir / "output.env";
     dotenv::save_to_file(output_file.string());
@@ -243,7 +253,8 @@ TEST_F(ModernDotenvAPITest, SaveToFile) {
     EXPECT_TRUE(std::filesystem::exists(output_file));
 
     // Verify saved content by loading it back
-    dotenv::load(output_file.string());
+    ASSERT_EQ(dotenv::load_legacy(output_file.string()).first,
+              dotenv::dotenv_error::success);
     EXPECT_EQ(dotenv::value("APP_NAME"), "TestApp");
 }
 

@@ -2,7 +2,7 @@
 #include <cassert>
 #include <iostream>
 
-#if defined(DOTENV_HAS_STD_EXPECTED)
+#if DOTENV_HAS_STD_EXPECTED && __cpp_lib_expected >= 202211L
 #include <expected>
 
 void test_monadic_operations() {
