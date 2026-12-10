@@ -1,3 +1,4 @@
+#include "dotenv.h"
 #include "dotenv.hpp"
 #include <filesystem>
 #include <fstream>
@@ -247,4 +248,27 @@ TEST_F(DotenvTest, UnsetOperation) {
 
     // Verificar que retorna valor padrão após unset
     EXPECT_EQ(dotenv::value("UNSET_TEST", "default"), "default");
+}
+
+TEST_F(DotenvTest, BorrowedValuesSurviveMutationOnAnotherThread) {
+    const auto key = test_prefix + "INT";
+    const std::string original(256, 'a');
+    dotenv::set(key, original, dotenv::overwrite::replace);
+    const auto view = dotenv::get(key);
+    const auto *pointer = dotenv_get(key.c_str(), nullptr);
+
+    std::thread writer([&] {
+        dotenv::set(key, "new", dotenv::overwrite::replace);
+    });
+    writer.join();
+
+    EXPECT_EQ(view, original);
+    EXPECT_STREQ(pointer, original.c_str());
+
+    char buffer[4] = {};
+    EXPECT_EQ(dotenv_get_buffer(key.c_str(), buffer, sizeof(buffer)),
+              DOTENV_SUCCESS);
+    EXPECT_STREQ(buffer, "new");
+    EXPECT_EQ(dotenv_get_buffer(key.c_str(), buffer, 3),
+              DOTENV_ERROR_BUFFER_TOO_SMALL);
 }

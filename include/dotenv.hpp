@@ -245,7 +245,10 @@ void set(std::string_view key, std::string_view value, bool replace);
  * @param key Variable name to retrieve
  * @param default_value Value to return if key not found
  * @return Variable value as string_view or default_value
- * @note Primary getter function - returns string_view for efficiency
+ * @note A found value refers to a thread-local copy valid until the next
+ * successful get() on the same thread or thread exit. The fallback is
+ * borrowed from the caller. Use value() for an owned result.
+ * Calls do not synchronize changes made directly to the process environment.
  */
 std::string_view get(std::string_view key, std::string_view default_value = "");
 
@@ -254,7 +257,6 @@ std::string_view get(std::string_view key, std::string_view default_value = "");
  * @param key Variable name to retrieve
  * @param default_value Default value if variable not found
  * @return Variable value as std::string or default_value
- * @note Returns owned string copy - use get() for string_view efficiency
  */
 std::string value(std::string_view key, std::string_view default_value = "");
 
@@ -274,7 +276,7 @@ std::string value_or(std::string_view key, std::string_view fallback_value);
  * found
  * @note Optional-based access for conditional configuration
  */
-std::optional<std::string> try_value(std::string_view key) noexcept;
+std::optional<std::string> try_value(std::string_view key);
 
 /**
  * @brief Check if environment variable exists

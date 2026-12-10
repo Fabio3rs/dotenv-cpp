@@ -425,46 +425,42 @@ auto dotenv_load_traditional(const char *path, int replace,
 
 /* Variable access functions */
 auto dotenv_get(const char *key, const char *default_value) -> const char * {
-    if (key == nullptr) {
-        return (default_value != nullptr) ? default_value : "";
+    if (key != nullptr) {
+        try {
+            if (auto value = dotenv::try_value(key)) {
+                thread_local std::string snapshot;
+                snapshot = std::move(*value);
+                return snapshot.c_str();
+            }
+        } catch (...) {
+            // The C API cannot propagate a C++ exception.
+        }
     }
-
-    std::lock_guard<std::mutex> lock(envMapMutex);
-
-    std::string key_str(key);
-    auto it = envMap.find(key_str);
-
-    if (it != envMap.end()) {
-        return it->second.data.c_str();
-    }
-
-    auto *value = getenv(key);
-    return (value != nullptr)
-               ? value
-               : ((default_value != nullptr) ? default_value : "");
+    return default_value != nullptr ? default_value : "";
 }
 
 auto dotenv_get_buffer(const char *key, char *buffer, size_t buffer_size)
     -> dotenv_error_t {
-    if ((key == nullptr) || (buffer == nullptr) || buffer_size == 0) {
+    if (key == nullptr || buffer == nullptr || buffer_size == 0) {
         return DOTENV_ERROR_INVALID_ARGUMENT;
     }
 
-    const char *value = dotenv_get(key, nullptr);
-    if (value == nullptr) {
-        if (buffer_size > 0) {
+    try {
+        auto value = dotenv::try_value(key);
+        if (!value) {
             buffer[0] = '\0';
+            return DOTENV_SUCCESS;
         }
+        if (value->size() >= buffer_size) {
+            return DOTENV_ERROR_BUFFER_TOO_SMALL;
+        }
+        std::memcpy(buffer, value->c_str(), value->size() + 1);
         return DOTENV_SUCCESS;
+    } catch (const std::bad_alloc &) {
+        return DOTENV_ERROR_OUT_OF_MEMORY;
+    } catch (...) {
+        return DOTENV_ERROR_INVALID_ARGUMENT;
     }
-
-    size_t value_len = strlen(value);
-    if (value_len >= buffer_size) {
-        return DOTENV_ERROR_BUFFER_TOO_SMALL;
-    }
-
-    strcpy(buffer, value);
-    return DOTENV_SUCCESS;
 }
 
 auto dotenv_has(const char *key) -> int {
@@ -823,17 +819,12 @@ static auto load_traditional_implementation(std::string_view path, int replace,
 
 auto dotenv::get(std::string_view key, std::string_view default_value)
     -> std::string_view {
-    std::lock_guard<std::mutex> lock(envMapMutex);
-
-    std::string key_str(key);
-    auto it = envMap.find(key_str);
-
-    if (it != envMap.end()) {
-        return it->second.data;
+    if (auto value = try_value(key)) {
+        thread_local std::string snapshot;
+        snapshot = std::move(*value);
+        return snapshot;
     }
-
-    auto *value = getenv(key_str.c_str());
-    return (value != nullptr) ? value : default_value;
+    return default_value;
 }
 
 // ===== CORE C++20 API IMPLEMENTATIONS =====
@@ -1016,17 +1007,10 @@ int dotenv::load_traditional(std::string_view path, int replace,
 
 auto dotenv::value(std::string_view key, std::string_view default_value)
     -> std::string {
-    std::lock_guard<std::mutex> lock(envMapMutex);
-
-    std::string key_str(key);
-    auto it = envMap.find(key_str);
-
-    if (it != envMap.end()) {
-        return it->second.data;
+    if (auto found = try_value(key)) {
+        return std::move(*found);
     }
-
-    auto *value = getenv(key_str.c_str());
-    return (value != nullptr) ? std::string(value) : std::string(default_value);
+    return std::string(default_value);
 }
 
 auto dotenv::value_or(std::string_view key, std::string_view fallback_value)
@@ -1034,7 +1018,7 @@ auto dotenv::value_or(std::string_view key, std::string_view fallback_value)
     return value(key, fallback_value);
 }
 
-auto dotenv::try_value(std::string_view key) noexcept
+auto dotenv::try_value(std::string_view key)
     -> std::optional<std::string> {
     std::lock_guard<std::mutex> lock(envMapMutex);
 
@@ -1082,20 +1066,9 @@ void dotenv::save_to_file(std::string_view path) {
 #if DOTENV_HAS_STD_EXPECTED
 std::expected<std::string, dotenv::dotenv_error>
 dotenv::value_expected(std::string_view key) {
-    std::lock_guard<std::mutex> lock(envMapMutex);
-
-    std::string key_str(key);
-    auto it = envMap.find(key_str);
-
-    if (it != envMap.end()) {
-        return it->second.data;
+    if (auto found = try_value(key)) {
+        return std::move(*found);
     }
-
-    auto *value = getenv(key_str.c_str());
-    if (value != nullptr) {
-        return std::string(value);
-    }
-
     return std::unexpected(dotenv::dotenv_error::key_not_found);
 }
 #endif // DOTENV_HAS_STD_EXPECTED

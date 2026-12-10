@@ -69,7 +69,10 @@ int dotenv_load_traditional(const char *path, int replace,
  * @param default_value Default value if variable not found (can be NULL)
  * @return Variable value or default_value, never returns NULL (returns "" if
  * default is NULL)
- * @note Returned pointer is valid until next dotenv operation or program exit
+ * @note A found value points to a thread-local copy valid until the next
+ * successful dotenv_get on the same thread or thread exit. A supplied
+ * fallback keeps its original lifetime. Use dotenv_get_buffer for an
+ * owned copy. Calls do not synchronize external environment changes.
  */
 const char *dotenv_get(const char *key, const char *default_value);
 
