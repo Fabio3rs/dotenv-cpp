@@ -3,7 +3,6 @@
 #include "dotenv_types.h"
 #include <algorithm>
 #include <cctype>
-#include <climits>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -351,28 +350,6 @@ inline void processLine(std::string_view line, [[maybe_unused]] int replace,
 } // namespace
 
 extern "C" {
-/* Helper function to parse boolean values */
-static auto parse_bool(const char *value, int default_value) -> int {
-    if (value == nullptr) {
-        return default_value;
-    }
-
-    std::string lower_value = value;
-    std::transform(lower_value.begin(), lower_value.end(), lower_value.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
-
-    if (lower_value == "true" || lower_value == "1" || lower_value == "yes" ||
-        lower_value == "on") {
-        return 1;
-    }
-    if (lower_value == "false" || lower_value == "0" || lower_value == "no" ||
-        lower_value == "off") {
-        return 0;
-    }
-
-    return default_value;
-}
-
 /* Core loading functions */
 auto dotenv_load(const char *path, int replace, int apply_system_env) -> int {
     const char *file_path = (path != nullptr) ? path : ".env";
@@ -471,57 +448,27 @@ auto dotenv_has(const char *key) -> int {
 }
 
 auto dotenv_get_int(const char *key, int default_value) -> int {
-    const char *value = dotenv_get(key, nullptr);
-    if ((value == nullptr) || *value == '\0') {
-        return default_value;
-    }
-
-    char *endptr = nullptr;
-    long result = strtol(value, &endptr, 10);
-
-    // Check for conversion errors or overflow
-    if (*endptr != '\0' || result < INT_MIN || result > INT_MAX) {
-        return default_value;
-    }
-
-    return static_cast<int>(result);
+    return key != nullptr ? dotenv::value_or<int>(key, default_value)
+                          : default_value;
 }
 
 auto dotenv_get_long(const char *key, long default_value) -> long {
-    const char *value = dotenv_get(key, nullptr);
-    if ((value == nullptr) || *value == '\0') {
-        return default_value;
-    }
-
-    char *endptr = nullptr;
-    long result = strtol(value, &endptr, 10);
-
-    if (*endptr != '\0') {
-        return default_value;
-    }
-
-    return result;
+    return key != nullptr ? dotenv::value_or<long>(key, default_value)
+                          : default_value;
 }
 
 auto dotenv_get_double(const char *key, double default_value) -> double {
-    const char *value = dotenv_get(key, nullptr);
-    if ((value == nullptr) || *value == '\0') {
-        return default_value;
-    }
-
-    char *endptr = nullptr;
-    double result = strtod(value, &endptr);
-
-    if (*endptr != '\0') {
-        return default_value;
-    }
-
-    return result;
+    return key != nullptr ? dotenv::value_or<double>(key, default_value)
+                          : default_value;
 }
 
 auto dotenv_get_bool(const char *key, int default_value) -> int {
-    const char *value = dotenv_get(key, nullptr);
-    return parse_bool(value, default_value);
+    if (key != nullptr) {
+        if (const auto found = dotenv::try_value<bool>(key)) {
+            return *found ? 1 : 0;
+        }
+    }
+    return default_value;
 }
 
 /* Variable modification functions */

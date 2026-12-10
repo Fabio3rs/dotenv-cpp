@@ -2,14 +2,16 @@
 
 #include "dotenv_errors.h"
 #include "dotenv_types.h"
-#include <cerrno>
 #include <charconv>
-#include <cstdlib>
+#include <cmath>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 // C++23 std::expected support (controlled by CMake detection)
@@ -311,46 +313,110 @@ void unset(std::string_view key);
 void save_to_file(std::string_view path);
 
 // ==== Numeric Type Conversion Templates ====
+// Numeric conversions consume the entire value without surrounding whitespace.
+// Integers use base ten and floating-point values use a decimal point regardless
+// of locale. Boolean words are ASCII case-insensitive.
 
-// Helper: parse arithmetic values from string_view
-// Uses std::from_chars for integral types and the C library for floating
-// point types as libc++ may not provide from_chars for floating values.
+namespace detail {
+inline bool ascii_equal_folded(std::string_view text, std::string_view lower) {
+    if (text.size() != lower.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        const char folded = c >= 'A' && c <= 'Z'
+                                ? static_cast<char>(c + ('a' - 'A'))
+                                : c;
+        if (folded != lower[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 template <class T>
-inline bool parse_arithmetic_from_string(std::string_view str,
-                                         T &out) noexcept {
-    if (str.empty()) {
-        return false;
+std::errc parse_arithmetic(std::string_view text, T &out) {
+    if (text.empty()) {
+        return std::errc::invalid_argument;
     }
-
-    if constexpr (std::is_integral_v<T>) {
-        auto [ptr, ec] =
-            std::from_chars(str.data(), str.data() + str.size(), out);
-        (void)ptr;
-        return (ec == std::errc{});
-    } else if constexpr (std::is_floating_point_v<T>) {
-        // Use a temporary null-terminated buffer for the C functions.
-        std::string tmp(str);
-        const char *cstr = tmp.c_str();
-        char *endptr = nullptr;
-        errno = 0;
-        if constexpr (std::is_same_v<T, float>) {
-            out = std::strtof(cstr, &endptr);
-        } else if constexpr (std::is_same_v<T, double>) {
-            out = std::strtod(cstr, &endptr);
-        } else {
-            out = std::strtold(cstr, &endptr);
+    if constexpr (std::is_same_v<T, bool>) {
+        if (text == "1" || ascii_equal_folded(text, "true") ||
+            ascii_equal_folded(text, "yes") || ascii_equal_folded(text, "on")) {
+            out = true;
+            return {};
         }
-        const size_t parsed_len = static_cast<size_t>(endptr - cstr);
-        if (parsed_len != tmp.size()) {
-            return false; // trailing garbage or partial parse
+        if (text == "0" || ascii_equal_folded(text, "false") ||
+            ascii_equal_folded(text, "no") || ascii_equal_folded(text, "off")) {
+            out = false;
+            return {};
         }
-        if (errno == ERANGE) {
-            return false; // out of range
-        }
-        return true;
+        return std::errc::invalid_argument;
     } else {
+        if (text.front() == '+') {
+            text.remove_prefix(1);
+            if (text.empty() || text.front() == '-') {
+                return std::errc::invalid_argument;
+            }
+        }
+
+        T parsed{};
+        const char *end = text.data() + text.size();
+        if constexpr (requires { std::from_chars(text.data(), end, parsed); }) {
+            const auto [ptr, error] = std::from_chars(text.data(), end, parsed);
+            if (ptr != end) {
+                return std::errc::invalid_argument;
+            }
+            if (error != std::errc{}) {
+                return error;
+            }
+        } else if constexpr (std::is_floating_point_v<T>) {
+            // Some standard libraries provide only integral from_chars.
+            std::istringstream input{std::string(text)};
+            input.imbue(std::locale::classic());
+            if (!(input >> std::noskipws >> parsed) || !input.eof()) {
+                return std::errc::invalid_argument;
+            }
+            const auto mantissa = text.substr(0, text.find_first_of("eE"));
+            if (parsed == T{} && mantissa.find_first_of("123456789") !=
+                                      std::string_view::npos) {
+                return std::errc::result_out_of_range;
+            }
+        } else {
+            return std::errc::invalid_argument;
+        }
+        if constexpr (std::is_floating_point_v<T>) {
+            if (!std::isfinite(parsed)) {
+                return std::errc::invalid_argument;
+            }
+        }
+        out = parsed;
+        return {};
+    }
+}
+} // namespace detail
+
+template <class T>
+inline bool parse_arithmetic_from_string(std::string_view text, T &out) noexcept {
+    try {
+        return detail::parse_arithmetic(text, out) == std::errc{};
+    } catch (...) {
         return false;
     }
+}
+
+/** @brief Read and convert an optional environment variable. */
+template <class T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+inline std::optional<T> try_value(std::string_view key) noexcept {
+    try {
+        const auto text = try_value(key);
+        T result{};
+        if (text && detail::parse_arithmetic(*text, result) == std::errc{}) {
+            return result;
+        }
+    } catch (...) {
+        // Preserve the no-throw optional API.
+    }
+    return std::nullopt;
 }
 
 /**
@@ -363,68 +429,32 @@ inline bool parse_arithmetic_from_string(std::string_view str,
  */
 template <class T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 inline T value_or(std::string_view key, T fallback_value) noexcept {
-    auto value_str = get(key, std::string_view{});
-
-    if (value_str.empty()) {
-        return fallback_value;
-    }
-
-    T result{};
-    if (!parse_arithmetic_from_string<T>(value_str, result)) {
-        return fallback_value;
-    }
-
-    return result;
+    return try_value<T>(key).value_or(fallback_value);
 }
 
 /**
  * @brief Get required environment variable value (throws on missing/invalid)
  * @param key Variable name to retrieve
  * @return Variable value as T
- * @throws std::invalid_argument if variable not found
- * @throws std::out_of_range if value cannot be converted to T
+ * @throws std::invalid_argument if the variable is missing or malformed
+ * @throws std::out_of_range if the conversion reports a range error
  * @note Use this when the variable is mandatory for application logic
  */
 template <class T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 inline T value_required(std::string_view key) {
-    auto value_str = get(key, std::string_view{});
-
-    if (value_str.empty()) {
-        throw std::invalid_argument(
-            "Required environment variable not found: " + std::string(key));
+    const auto text = try_value(key);
+    if (!text) {
+        throw std::invalid_argument("Required environment variable not found");
     }
 
     T result{};
-    if (!parse_arithmetic_from_string<T>(value_str, result)) {
-        // Map parsing failures to appropriate exceptions
-        throw std::invalid_argument("Invalid numeric format: " +
-                                    std::string(value_str));
+    const auto error = detail::parse_arithmetic(*text, result);
+    if (error == std::errc::result_out_of_range) {
+        throw std::out_of_range("Environment variable value out of range");
     }
-
-    return result;
-}
-
-/**
- * @brief Try to get environment variable value (optional-based)
- * @param key Variable name to retrieve
- * @return std::optional<T> containing value or std::nullopt if not
- * found/invalid
- * @note This function provides std::optional semantics for optional
- * configuration
- */
-template <class T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
-inline std::optional<T> try_value(std::string_view key) noexcept {
-    auto value_str = get(key, std::string_view{});
-
-    if (value_str.empty()) {
-        return std::nullopt;
+    if (error != std::errc{}) {
+        throw std::invalid_argument("Invalid environment variable value");
     }
-
-    T result{};
-    if (!parse_arithmetic_from_string<T>(value_str, result)) {
-        return std::nullopt;
-    }
-
     return result;
 }
 
@@ -447,26 +477,19 @@ std::expected<std::string, dotenv_error> value_expected(std::string_view key);
  */
 template <class T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 inline std::expected<T, dotenv_error> value_expected(std::string_view key) {
-    auto value_str = get(key, std::string_view{});
-
-    if (value_str.empty()) {
+    const auto text = try_value(key);
+    if (!text) {
         return std::unexpected(dotenv_error::key_not_found);
     }
 
     T result{};
-    auto [ptr, error_code] = std::from_chars(
-        value_str.data(), value_str.data() + value_str.size(), result);
-
-    if (error_code == std::errc::invalid_argument) {
-        return std::unexpected(dotenv_error::invalid_format);
-    }
-    if (error_code == std::errc::result_out_of_range) {
+    const auto error = detail::parse_arithmetic(*text, result);
+    if (error == std::errc::result_out_of_range) {
         return std::unexpected(dotenv_error::invalid_argument);
     }
-    if (error_code != std::errc{}) {
+    if (error != std::errc{}) {
         return std::unexpected(dotenv_error::invalid_format);
     }
-
     return result;
 }
 #endif // DOTENV_HAS_STD_EXPECTED

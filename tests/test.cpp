@@ -272,3 +272,61 @@ TEST_F(DotenvTest, BorrowedValuesSurviveMutationOnAnotherThread) {
     EXPECT_EQ(dotenv_get_buffer(key.c_str(), buffer, 3),
               DOTENV_ERROR_BUFFER_TOO_SMALL);
 }
+
+TEST_F(DotenvTest, TypedGettersValidateTheWholeValue) {
+    const auto key = test_prefix + "INT";
+    const auto replace = [&](std::string_view value) {
+        dotenv::set(key, value, dotenv::overwrite::replace);
+    };
+
+    replace("+42");
+    EXPECT_EQ(dotenv::value_required<int>(key), 42);
+    EXPECT_EQ(dotenv_get_int(key.c_str(), -1), 42);
+    replace("42private");
+    EXPECT_EQ(dotenv_get_int(key.c_str(), -1), -1);
+    EXPECT_FALSE(dotenv::try_value<int>(key));
+    try {
+        (void)dotenv::value_required<int>(key);
+        ADD_FAILURE() << "Expected an invalid value error";
+    } catch (const std::invalid_argument &error) {
+        EXPECT_EQ(std::string_view(error.what()).find("42private"),
+                  std::string_view::npos);
+    }
+
+    replace("999999999999999999999999999999");
+    EXPECT_EQ(dotenv_get_long(key.c_str(), -1), -1);
+    EXPECT_THROW((void)dotenv::value_required<int>(key), std::out_of_range);
+
+    replace("1.25");
+    EXPECT_EQ(dotenv::value_or<double>(key, -1.0), 1.25);
+    EXPECT_EQ(dotenv_get_double(key.c_str(), -1.0), 1.25);
+    for (const auto invalid : {"1,25", "1.25tail", "1e9999", "1e-9999", "inf"}) {
+        replace(invalid);
+        EXPECT_EQ(dotenv_get_double(key.c_str(), -1.0), -1.0);
+        EXPECT_FALSE(dotenv::try_value<double>(key));
+    }
+
+    replace("YeS");
+    EXPECT_TRUE(dotenv::value_or<bool>(key, false));
+    EXPECT_EQ(dotenv_get_bool(key.c_str(), -1), 1);
+    replace("oFf");
+    EXPECT_FALSE(dotenv::value_or<bool>(key, true));
+    EXPECT_EQ(dotenv_get_bool(key.c_str(), -1), 0);
+
+    replace("");
+    ASSERT_TRUE(dotenv::try_value(key));
+    EXPECT_TRUE(dotenv::try_value(key)->empty());
+    EXPECT_EQ(dotenv_get_bool(key.c_str(), -1), -1);
+#if DOTENV_HAS_STD_EXPECTED
+    ASSERT_FALSE(dotenv::value_expected<bool>(key));
+    EXPECT_EQ(dotenv::value_expected<bool>(key).error(),
+              dotenv::dotenv_error::invalid_format);
+#endif
+    dotenv::unset(key);
+    EXPECT_FALSE(dotenv::try_value(key));
+#if DOTENV_HAS_STD_EXPECTED
+    ASSERT_FALSE(dotenv::value_expected<bool>(key));
+    EXPECT_EQ(dotenv::value_expected<bool>(key).error(),
+              dotenv::dotenv_error::key_not_found);
+#endif
+}

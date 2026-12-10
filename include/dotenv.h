@@ -95,7 +95,9 @@ dotenv_error_t dotenv_get_buffer(const char *key, char *buffer,
 int dotenv_has(const char *key);
 
 /**
- * @brief Get environment variable as integer
+ * @brief Get environment variable as a base-ten integer
+ * @note Numeric getters require a complete value without surrounding whitespace.
+ * Floating-point getters use a decimal point regardless of locale.
  * @param key Variable name to retrieve
  * @param default_value Default value if variable not found or invalid
  * @return Variable value as integer or default_value
