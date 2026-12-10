@@ -289,7 +289,11 @@ auto dotenv_has(const char *key) -> int {
     if (key == nullptr) {
         return 0;
     }
-    return dotenv::contains(key) ? 1 : 0;
+    try {
+        return dotenv::contains(key) ? 1 : 0;
+    } catch (...) {
+        return 0;
+    }
 }
 
 auto dotenv_get_int(const char *key, int default_value) -> int {
@@ -552,8 +556,27 @@ static int load_traditional_implementation(const std::filesystem::path &path,
                                            dotenv::parse_limits limits,
                                            dotenv_load_stats_t *stats) noexcept {
     try {
-        auto file = dotenv::detail::read_bindings(path, limits);
+        const bool replace_internal = replace != 0 && !apply_system_env;
+        auto file = dotenv::detail::read_bindings(path, limits, replace_internal);
         std::lock_guard<std::mutex> lock(envMapMutex);
+        if (replace_internal && !file.has_expansion && !file.has_declarations) {
+            // Ordered replacement has the same final state as merging a
+            // temporary map when every record assigns a literal value.
+            if (stats != nullptr) {
+                *stats = file.stats;
+            }
+            for (auto &binding : file.bindings) {
+                const auto existing = envMap.find(binding.key);
+                if (existing == envMap.end()) {
+                    envMap.emplace(std::move(binding.key),
+                                   StoredValue{std::string(binding.text()), std::nullopt});
+                } else {
+                    existing->second.data.assign(binding.text());
+                    existing->second.read_from_process = false;
+                }
+            }
+            return file.stats.variables_loaded;
+        }
         auto assignments = dotenv::detail::resolve_bindings(
             file, limits, process_value, replace == 0);
         if (stats != nullptr) {

@@ -1,7 +1,9 @@
+#include "dotenv.h"
 #include "dotenv.hpp"
 #include <benchmark/benchmark.h>
 #include <filesystem>
-#include <format>
+#include <array>
+#include <iterator>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -88,32 +90,6 @@ BENCHMARK_DEFINE_F(FileBenchmarkFixture, LoadLargeFile)
 BENCHMARK_REGISTER_F(FileBenchmarkFixture, LoadLargeFile)
     ->Unit(benchmark::kMicrosecond);
 
-// Benchmark: dotenv::save() - TEMPORARIAMENTE DESABILITADO
-// FIXME: Segmentation fault durante benchmark - investigar dotenv::save()
-/*
-BENCHMARK_F(FileBenchmarkFixture, SaveOperation)(benchmark::State &state) {
-    // Setup: criar algumas variáveis para salvar
-    for (int i = 0; i < state.range(0); ++i) {
-        dotenv::set("SAVE_VAR_" + std::to_string(i),
-                    "save_value_" + std::to_string(i));
-    }
-
-    for (auto _ : state) {
-        dotenv::save("benchmark_output.env");
-    }
-
-    // Cleanup
-    std::filesystem::remove("benchmark_output.env");
-    for (int i = 0; i < state.range(0); ++i) {
-        dotenv::unset("SAVE_VAR_" + std::to_string(i));
-    }
-
-    state.SetItemsProcessed(state.iterations());
-}
-BENCHMARK_REGISTER_F(FileBenchmarkFixture, SaveOperation)
-    ->Unit(benchmark::kMicrosecond);
-*/
-
 // Benchmark: load + get sequence (simulando uso real)
 BENCHMARK_DEFINE_F(FileBenchmarkFixture, LoadThenGet)(benchmark::State &state) {
     for (auto _ : state) {
@@ -123,7 +99,7 @@ BENCHMARK_DEFINE_F(FileBenchmarkFixture, LoadThenGet)(benchmark::State &state) {
 
         // Get some values
         for (int i = 0; i < 10; ++i) {
-            auto result = dotenv::get(std::format("TEST_VAR_{}", i * 10));
+            auto result = dotenv::get("TEST_VAR_" + std::to_string(i * 10));
             benchmark::DoNotOptimize(result);
         }
     }
@@ -132,32 +108,69 @@ BENCHMARK_DEFINE_F(FileBenchmarkFixture, LoadThenGet)(benchmark::State &state) {
 BENCHMARK_REGISTER_F(FileBenchmarkFixture, LoadThenGet)
     ->Unit(benchmark::kMicrosecond);
 
-// Benchmark: parsing de diferentes tipos de linhas
-static void BM_ParsingCommentLines(benchmark::State &state) {
-    std::string comment_content =
-        "# This is a comment line with some content\n";
-
+BENCHMARK_DEFINE_F(FileBenchmarkFixture, ParseMemory)(benchmark::State &state) {
+    std::ifstream input(test_files.at(static_cast<std::size_t>(state.range(0))),
+                        std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
     for (auto _ : state) {
-        // Simular parsing de linha de comentário
-        bool is_comment = comment_content[0] == '#';
-        benchmark::DoNotOptimize(is_comment);
+        const auto config = dotenv::parse_values(text);
+        benchmark::DoNotOptimize(config.size());
     }
-    state.SetItemsProcessed(state.iterations());
+    state.SetBytesProcessed(state.iterations() * static_cast<int64_t>(text.size()));
 }
-BENCHMARK(BM_ParsingCommentLines);
+BENCHMARK_REGISTER_F(FileBenchmarkFixture, ParseMemory)
+    ->Arg(0)->Arg(1)->Arg(2)->Unit(benchmark::kMicrosecond);
 
-static void BM_ParsingQuotedValues(benchmark::State &state) {
-    std::string quoted_line =
-        "QUOTED_VAR=\"value with spaces and special chars!\"\n";
-
+BENCHMARK_DEFINE_F(FileBenchmarkFixture, ReadFile)(benchmark::State &state) {
+    const auto &path = test_files.at(static_cast<std::size_t>(state.range(0)));
     for (auto _ : state) {
-        // Simular parsing de valor quoted
-        size_t equals_pos = quoted_line.find('=');
-        if (equals_pos != std::string::npos) {
-            std::string value = quoted_line.substr(equals_pos + 1);
-            benchmark::DoNotOptimize(value);
+        std::ifstream input(path, std::ios::binary);
+        std::array<char, 8192> buffer;
+        do {
+            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            benchmark::DoNotOptimize(buffer.data());
+        } while (input);
+    }
+    state.SetBytesProcessed(
+        state.iterations() * static_cast<int64_t>(std::filesystem::file_size(path)));
+}
+BENCHMARK_REGISTER_F(FileBenchmarkFixture, ReadFile)
+    ->Arg(0)->Arg(1)->Arg(2)->Unit(benchmark::kMicrosecond);
+
+BENCHMARK_DEFINE_F(FileBenchmarkFixture, ApplyProcessEnvironment)
+(benchmark::State &state) {
+    dotenv_clear(0);
+    const auto &path = test_files.at(static_cast<std::size_t>(state.range(0)));
+    const auto [error, count] = dotenv::load_legacy(
+        path, {.apply_to_process = dotenv::process_env_apply::no});
+    if (error != dotenv::dotenv_error::success) {
+        state.SkipWithError("Cannot stage benchmark configuration");
+        return;
+    }
+    for (auto _ : state) {
+        dotenv::apply_internal_to_process_env();
+    }
+    state.SetItemsProcessed(state.iterations() * count);
+    dotenv_clear(1);
+}
+BENCHMARK_REGISTER_F(FileBenchmarkFixture, ApplyProcessEnvironment)
+    ->Arg(0)->Arg(1)->Arg(2)->Unit(benchmark::kMicrosecond);
+
+#ifdef DOTENV_SIMD_ENABLED
+BENCHMARK_DEFINE_F(FileBenchmarkFixture, MappedReadAndParse)
+(benchmark::State &state) {
+    const auto &path = test_files.at(static_cast<std::size_t>(state.range(0)));
+    for (auto _ : state) {
+        const auto config = dotenv::simd::load_simd_mmap(path);
+        if (!config) {
+            state.SkipWithError("Cannot map benchmark input");
+            return;
         }
+        benchmark::DoNotOptimize(config->size());
     }
-    state.SetItemsProcessed(state.iterations());
+    state.SetBytesProcessed(
+        state.iterations() * static_cast<int64_t>(std::filesystem::file_size(path)));
 }
-BENCHMARK(BM_ParsingQuotedValues);
+BENCHMARK_REGISTER_F(FileBenchmarkFixture, MappedReadAndParse)
+    ->Arg(0)->Arg(1)->Arg(2)->Unit(benchmark::kMicrosecond);
+#endif

@@ -174,7 +174,7 @@ Workflows require CMake 3.25 or newer, with the higher module requirements
 listed above. Tests exercise the library and external consumers against a
 relocated installation. Run instrumented builds separately with
 `-DDOTENV_ENABLE_SANITIZERS=ON`. The optional Google Benchmark suite uses
-`-DDOTENV_ENABLE_BENCHMARKS=ON`.
+`-DDOTENV_ENABLE_BENCHMARKS=ON`. See the [benchmark methodology and results](docs/performance.md).
 
 ## License
 

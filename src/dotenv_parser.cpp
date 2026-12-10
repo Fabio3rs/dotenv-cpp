@@ -24,13 +24,12 @@ void consume_space(std::string_view &text) {
     text.remove_prefix(next == text.npos ? text.size() : next);
 }
 
-std::size_t line_size(std::string_view text) {
-    const auto size = text.find_first_of(newline);
-    return size == text.npos ? text.size() : size;
+std::size_t line_size(std::string_view text, bool has_cr) {
+    const auto end = has_cr ? text.find_first_of(newline) : text.find('\n');
+    return end == text.npos ? text.size() : end;
 }
 
-void consume_line(std::string_view &text) {
-    text.remove_prefix(line_size(text));
+void skip_line_end(std::string_view &text) {
     if (!text.empty()) {
         text.remove_prefix(text.starts_with("\r\n") ? 2 : 1);
     }
@@ -74,7 +73,7 @@ char decoded_escape(char c, char quote) {
 
 bool quoted_value(std::string_view &text, dotenv::detail::Binding &binding,
                   std::size_t max_value, bool &too_long) {
-    auto &value = *binding.value;
+    auto &value = binding.value.emplace<std::string>();
     const char quote = text.front();
     text.remove_prefix(1);
     while (!text.empty()) {
@@ -110,78 +109,110 @@ bool quoted_value(std::string_view &text, dotenv::detail::Binding &binding,
     return false;
 }
 
-enum class Record { binding, skipped, rejected, rejected_consumed };
+enum class Record { binding, skipped, rejected };
 
-Record parse_record(std::string_view &text, dotenv::detail::Binding &binding,
-                    std::size_t max_key, std::size_t max_value) {
-    consume_space(text);
-    if (text.starts_with("export") && text.size() > 6 &&
-        space.find(text[6]) != space.npos) {
-        text.remove_prefix(6);
-        consume_space(text);
+Record parse_record(std::string_view &input, dotenv::detail::Binding &binding,
+                    std::size_t max_line, std::size_t max_key,
+                    std::size_t max_value, bool has_cr, int &lines_processed) {
+    const auto first_line = line_size(input, has_cr);
+    auto line = input.substr(0, first_line);
+    const auto original = input;
+    input.remove_prefix(first_line);
+    skip_line_end(input);
+    increment(lines_processed);
+    bool line_too_long = first_line > max_line;
+
+    consume_space(line);
+    if (line.starts_with("export") && line.size() > 6 &&
+        space.find(line[6]) != space.npos) {
+        line.remove_prefix(6);
+        consume_space(line);
     }
-    if (text.empty() || text.starts_with('#') ||
-        newline.find(text.front()) != newline.npos) {
-        consume_line(text);
-        return Record::skipped;
+    if (line.empty() || line.starts_with('#')) {
+        return line_too_long ? Record::rejected : Record::skipped;
     }
 
     std::string_view key;
-    if (text.starts_with('\'')) {
-        const auto end = text.find_first_of("'\r\n", 1);
-        if (end == text.npos || text[end] != '\'') {
+    if (line.starts_with('\'')) {
+        const auto end = line.find('\'', 1);
+        if (end == line.npos) {
             return Record::rejected;
         }
-        key = text.substr(1, end - 1);
-        text.remove_prefix(end + 1);
+        key = line.substr(1, end - 1);
+        line.remove_prefix(end + 1);
     } else {
-        key = text.substr(0, text.find_first_of("=# \t\v\f\r\n"));
-        text.remove_prefix(key.size());
+        key = line.substr(0, line.find_first_of("=# \t\v\f"));
+        line.remove_prefix(key.size());
     }
-    bool too_long = false;
-    consume_space(text);
-    if (text.starts_with('=')) {
-        text.remove_prefix(1);
-        consume_space(text);
-        binding.value.emplace();
-        if (text.starts_with('"') || text.starts_with('\'')) {
-            if (!quoted_value(text, binding, max_value, too_long)) {
+    consume_space(line);
+
+    if (line.starts_with('=')) {
+        line.remove_prefix(1);
+        consume_space(line);
+        if (line.starts_with('"') || line.starts_with('\'')) {
+            auto quoted = original.substr(
+                static_cast<std::size_t>(line.data() - original.data()));
+            bool value_too_long = false;
+            if (!quoted_value(quoted, binding, max_value, value_too_long)) {
+                return Record::rejected;
+            }
+
+            const auto tail_size = line_size(quoted, has_cr);
+            line = quoted.substr(0, tail_size);
+            quoted.remove_prefix(tail_size);
+            skip_line_end(quoted);
+            consume_space(line);
+            if (!line.empty() && !line.starts_with('#')) {
+                return Record::rejected;
+            }
+
+            if (quoted.size() < input.size()) {
+                // Count and check the remaining physical lines of the binding.
+                auto rest = input.substr(0, input.size() - quoted.size());
+                while (!rest.empty()) {
+                    const auto size = line_size(rest, has_cr);
+                    line_too_long |= size > max_line;
+                    increment(lines_processed);
+                    rest.remove_prefix(size);
+                    skip_line_end(rest);
+                }
+                input = quoted;
+            }
+            if (value_too_long) {
                 return Record::rejected;
             }
         } else {
-            auto raw = text.substr(0, line_size(text));
-            text.remove_prefix(raw.size());
-            for (auto hash = raw.find('#'); hash != raw.npos;
-                 hash = raw.find('#', hash + 1)) {
-                if (hash != 0 && space.find(raw[hash - 1]) != space.npos) {
-                    raw = raw.substr(0, hash);
+            for (auto hash = line.find('#'); hash != line.npos;
+                 hash = line.find('#', hash + 1)) {
+                if (hash != 0 && space.find(line[hash - 1]) != space.npos) {
+                    line = line.substr(0, hash);
                     break;
                 }
             }
-            const auto end = raw.find_last_not_of(space);
-            raw = end == raw.npos ? std::string_view{} : raw.substr(0, end + 1);
-            too_long = raw.size() > max_value;
-            if (!too_long) {
-                *binding.value = raw;
+            std::size_t end = line.size();
+            while (end != 0 && space.find(line[end - 1]) != space.npos) {
+                --end;
             }
+            if (end > max_value) {
+                return Record::rejected;
+            }
+            binding.value = line.substr(0, end);
         }
-    }
-    consume_space(text);
-    if (!text.empty() && !text.starts_with('#') &&
-        newline.find(text.front()) == newline.npos) {
+    } else if (!line.empty() && !line.starts_with('#')) {
         return Record::rejected;
     }
-    consume_line(text);
-    if (too_long || key.size() > max_key || !dotenv::detail::valid_key(key) ||
-        (binding.value && binding.value->find('\0') != std::string::npos)) {
-        return Record::rejected_consumed;
+    if (line_too_long || key.size() > max_key ||
+        !dotenv::detail::valid_key(key) ||
+        binding.text().find('\0') != std::string_view::npos) {
+        return Record::rejected;
     }
     binding.key = key;
     return Record::binding;
 }
 
 dotenv::detail::ParsedFile parse_text(std::string_view text,
-                                      dotenv::parse_limits limits) {
+                                      dotenv::parse_limits limits,
+                                      bool keep_order = false) {
     dotenv::detail::ParsedFile result;
     const auto max_line = limit_or(limits.max_line_length, default_line_limit);
     const auto max_key = limit_or(limits.max_key_length, default_key_limit);
@@ -190,26 +221,27 @@ dotenv::detail::ParsedFile parse_text(std::string_view text,
     if (text.starts_with("\xEF\xBB\xBF")) {
         text.remove_prefix(3);
     }
+    const bool has_cr = text.find('\r') != text.npos;
+    result.has_expansion = text.find("${") != text.npos;
+    if (keep_order || result.has_expansion) {
+        // Bound the initial allocation for inputs dominated by comments.
+        result.bindings.reserve(std::min<std::size_t>(text.size() / 48, 4096));
+    }
     while (!text.empty()) {
-        auto remaining = text;
         dotenv::detail::Binding binding;
-        auto record = parse_record(remaining, binding, max_key, max_value);
-        if (record == Record::rejected) {
-            // A malformed binding may have looked across subsequent lines.
-            remaining = text;
-            consume_line(remaining);
-        }
-        auto consumed = text.substr(0, text.size() - remaining.size());
-        while (!consumed.empty()) {
-            if (line_size(consumed) > max_line) {
-                record = Record::rejected;
-            }
-            increment(result.stats.lines_processed);
-            consume_line(consumed);
-        }
-        text = remaining;
+        const auto record =
+            parse_record(text, binding, max_line, max_key, max_value, has_cr,
+                         result.stats.lines_processed);
         if (record == Record::binding) {
-            result.bindings.push_back(std::move(binding));
+            increment(binding.assigned() ? result.stats.variables_loaded
+                                         : result.stats.variables_skipped);
+            result.has_declarations |= !binding.assigned();
+            if (keep_order || result.has_expansion) {
+                result.bindings.push_back(std::move(binding));
+            } else {
+                result.values.insert_or_assign(std::move(binding.key),
+                                               binding.take_value());
+            }
         } else if (record == Record::skipped) {
             increment(result.stats.variables_skipped);
         } else {
@@ -223,7 +255,7 @@ std::optional<std::string> expand(const dotenv::detail::Binding &binding,
                                   const dotenv::configuration &prior,
                                   const dotenv::detail::EnvironmentLookup &env,
                                   bool process_first, std::size_t max_value) {
-    std::string_view text = *binding.value;
+    std::string_view text = binding.text();
     const auto input_size = text.size();
     std::string result;
     const auto append = [&](std::string_view part) {
@@ -368,7 +400,8 @@ void dotenv::detail::write_assignment(std::ostream &output,
 }
 
 auto dotenv::detail::read_bindings(const std::filesystem::path &path,
-                                   parse_limits limits) -> ParsedFile {
+                                   parse_limits limits, bool keep_order)
+    -> ParsedFile {
     errno = 0;
     std::ifstream input(path, std::ios::binary);
     if (!input.is_open()) {
@@ -378,45 +411,50 @@ auto dotenv::detail::read_bindings(const std::filesystem::path &path,
         throw std::system_error(error, "Cannot open dotenv file");
     }
 
-    std::string text;
+    auto text = std::make_unique<std::string>();
     std::array<char, 8192> block;
     while (
         input.read(block.data(), static_cast<std::streamsize>(block.size()))) {
-        text.append(block.data(), block.size());
+        text->append(block.data(), block.size());
     }
     if (input.bad() || !input.eof()) {
         throw std::system_error(std::make_error_code(std::errc::io_error),
                                 "Cannot read dotenv input");
     }
-    text.append(block.data(), static_cast<std::size_t>(input.gcount()));
-    return parse_text(text, limits);
+    text->append(block.data(), static_cast<std::size_t>(input.gcount()));
+    auto file = parse_text(*text, limits, keep_order);
+    if (!file.bindings.empty()) {
+        file.source = std::move(text);
+    }
+    return file;
 }
 
 auto dotenv::detail::resolve_bindings(ParsedFile &file, parse_limits limits,
                                       const EnvironmentLookup &environment,
                                       bool process_first) -> configuration {
+    if (file.bindings.empty()) {
+        return std::move(file.values);
+    }
     configuration result;
     result.reserve(file.bindings.size());
     const auto max_value =
         limit_or(limits.max_value_length, default_value_limit);
     for (auto &binding : file.bindings) {
-        auto &key = binding.key;
-        auto &value = binding.value;
-        if (value) {
-            if (value->find("${") != std::string::npos) {
-                auto expanded = expand(binding, result, environment,
-                                       process_first, max_value);
-                if (!expanded) {
-                    increment(file.stats.variables_rejected);
-                    continue;
-                }
-                value = std::move(expanded);
+        if (file.has_expansion &&
+            binding.text().find("${") != std::string_view::npos) {
+            auto expanded =
+                expand(binding, result, environment, process_first, max_value);
+            if (!expanded) {
+                --file.stats.variables_loaded;
+                increment(file.stats.variables_rejected);
+                continue;
             }
-            increment(file.stats.variables_loaded);
+            result.insert_or_assign(std::move(binding.key),
+                                    std::move(expanded));
         } else {
-            increment(file.stats.variables_skipped);
+            result.insert_or_assign(std::move(binding.key),
+                                    binding.take_value());
         }
-        result.insert_or_assign(std::move(key), std::move(value));
     }
     return result;
 }

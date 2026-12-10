@@ -43,9 +43,9 @@ enum class process_env_apply {
  * @note Controls which parsing implementation to use
  */
 enum class parse_backend {
-    auto_detect, ///< Automatically choose best backend (size-based heuristics)
-    traditional, ///< Force traditional sequential parsing
-    simd         ///< Force SIMD-optimized parsing (if available)
+    auto_detect, ///< Use the default parser
+    traditional, ///< Use the shared sequential parser
+    simd         ///< Compatibility selection, currently uses the shared parser
 };
 
 /**
