@@ -18,14 +18,12 @@ typedef struct {
     size_t max_value_length; /* Maximum allowed value length (0=use default) */
 } dotenv_load_options_t;
 
-/* Statistics structure for load operations */
+/* Parse statistics. Entries are counted before environment overwrite rules. */
 typedef struct {
-    int variables_loaded;   /* Number of variables successfully loaded */
-    int variables_skipped;  /* Number of variables skipped (comments, invalid,
-                               etc.) */
-    int variables_rejected; /* Number of variables rejected (security, limits,
-                               etc.) */
-    int lines_processed;    /* Total number of lines processed */
+    int variables_loaded;   /* Valid assignments, including duplicates */
+    int variables_skipped;  /* Blank lines, comments and declarations */
+    int variables_rejected; /* Malformed statements and limit violations */
+    int lines_processed;    /* Physical lines, including multiline values */
 } dotenv_load_stats_t;
 
 /* ==== Core Loading Functions ==== */

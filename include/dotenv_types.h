@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 namespace dotenv {
 
 /**
@@ -55,6 +57,13 @@ enum class error_policy {
     no_throw ///< Return default value on errors (noexcept guarantee)
 };
 
+/// Byte limits. A zero field selects the library default.
+struct parse_limits {
+    std::size_t max_line_length = 0;
+    std::size_t max_key_length = 0;
+    std::size_t max_value_length = 0;
+};
+
 /**
  * @brief Comprehensive load options structure
  * @note When applying to the process, preserve gives existing process
@@ -69,9 +78,7 @@ struct load_options {
         process_env_apply::yes; ///< Process environment policy
     parse_backend backend = parse_backend::auto_detect; ///< Backend selection
 
-    // Future extensibility (limits, validation, etc.)
-    // size_t max_line_length = 0;  // 0 = use default
-    // size_t max_variables = 0;    // 0 = unlimited
+    parse_limits limits{};
 };
 
 } // namespace dotenv

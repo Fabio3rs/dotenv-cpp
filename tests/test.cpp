@@ -437,3 +437,129 @@ TEST_F(DotenvTest, IsolatedParsingAndDiscovery) {
     EXPECT_STREQ(std::getenv(key.c_str()), "file");
     EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
 }
+
+TEST_F(DotenvTest, PythonDotenvSyntaxFixture) {
+    const auto fixture = std::filesystem::path(__FILE__).parent_path() /
+                         "fixtures" / "python-dotenv.env";
+    std::ifstream input(fixture, std::ios::binary);
+    ASSERT_TRUE(input);
+    std::ostringstream text;
+    text << input.rdbuf();
+    const auto parsed = dotenv::parse_values(text.str());
+    const dotenv::configuration expected{
+        {"BASE", "omega"},
+        {"HASH", "alpha#kept"},
+        {"QUOTED_KEY", "it's \\ fine"},
+        {"DOUBLE", "tab\tnewline\nquote\" backslash\\ unknown\\q"},
+        {"MULTILINE", "first\nsecond"},
+        {"EMPTY", ""},
+        {"BARE", std::nullopt},
+        {"FALLBACK", "fallback"},
+        {"EMPTY_REF", ""},
+        {"BARE_REF", ""},
+        {"UNSET_REF", ""},
+        {"BARE_DOLLAR", "$BASE"},
+        {"EXPANDED", "alpha/suffix"},
+        {"AFTER", "omega"},
+        {"SHELL", "$(do-not-run)"},
+    };
+    EXPECT_EQ(parsed, expected);
+}
+
+TEST_F(DotenvTest, ExpansionUsesTheRequestedPrecedence) {
+    const auto source = test_prefix + "INT";
+    const auto derived = test_prefix + "FLOAT";
+    const auto bare = test_prefix + "BARE";
+    ASSERT_EQ(setenv(source.c_str(), "", 1), 0);
+    {
+        std::ofstream file(test_env_file);
+        file << source << "=file\n"
+             << derived << "=${" << source << ":-fallback}\n"
+             << bare << '\n';
+    }
+
+    const auto isolated = dotenv::dotenv_values(test_env_file);
+    EXPECT_EQ(isolated.at(derived), "file");
+    EXPECT_EQ(isolated.at(bare), std::nullopt);
+    EXPECT_EQ(dotenv::value(derived), "456.78");
+
+    dotenv::unset(derived);
+    ASSERT_TRUE(dotenv::load_dotenv(test_env_file));
+    EXPECT_EQ(dotenv::try_value(derived), std::optional<std::string>(""));
+    EXPECT_FALSE(dotenv::contains(bare));
+    ASSERT_TRUE(dotenv::load_dotenv(test_env_file, true));
+    EXPECT_EQ(dotenv::value(derived), "file");
+    EXPECT_EQ(dotenv_clear(1), DOTENV_SUCCESS);
+}
+
+TEST_F(DotenvTest, LimitsAndStatisticsApplyToTheCExtendedLoader) {
+    constexpr auto text =
+        "# header\r\n"
+        "OKAY=ab\r\n"
+        "KEY=ab\r\n"
+        "KEY=\xC3\xA9\r\n"
+        "KEY=abcde\r\n"
+        "BAD KEY=abc\r\n"
+        "BARE\r\n"
+        "ML=\"x\r\ny\"\r\n"
+        "TOO_LONG_LINE=1\r\n"
+        "X=${KEY}-xx";
+    {
+        std::ofstream file(test_env_file, std::ios::binary);
+        file << text;
+    }
+    dotenv_load_options_t options{};
+    dotenv_get_default_options(&options);
+    options.apply_to_system = 0;
+    options.max_line_length = 12;
+    options.max_key_length = 3;
+    options.max_value_length = 4;
+    dotenv_load_stats_t stats{};
+    ASSERT_EQ(dotenv_load_ex(test_env_file.string().c_str(), &options, &stats),
+              DOTENV_SUCCESS);
+    EXPECT_EQ(stats.lines_processed, 11);
+    EXPECT_EQ(stats.variables_loaded, 3);
+    EXPECT_EQ(stats.variables_skipped, 1);
+    EXPECT_EQ(stats.variables_rejected, 6);
+    EXPECT_EQ(dotenv::value("KEY"), "\xC3\xA9");
+    EXPECT_EQ(dotenv::value("ML"), "x\ny");
+    EXPECT_FALSE(dotenv::contains("X"));
+    EXPECT_EQ(dotenv_clear(0), DOTENV_SUCCESS);
+}
+
+TEST_F(DotenvTest, SerializedValuesRoundTripWithoutInterpolation) {
+    const auto key = test_prefix + "INT";
+    const std::string value = "  \"quoted\" 'single' # comment\\\n\t\r"
+                              "${UNDEFINED:-expanded} and \\${LITERAL} ";
+    dotenv::set(key, value, dotenv::overwrite::replace);
+    dotenv::save_to_file(test_env_file.string());
+    const auto snapshot = dotenv::dotenv_values(test_env_file);
+    EXPECT_EQ(snapshot.at(key), value);
+}
+
+TEST_F(DotenvTest, UnicodePathsAndKeysAndExpansionLimits) {
+    const auto path = test_dir / std::filesystem::path(u8"configuração local.env");
+    {
+        std::ofstream file(path, std::ios::binary);
+        file << "chave-\xC3\xA9=valor\n"
+             << "BAD\xC0\xA1=invalid\n"
+             << "A=123456789\n"
+             << "B=${A}x\n";
+    }
+    const auto parsed = dotenv::dotenv_values(path, {.max_value_length = 9});
+    EXPECT_EQ(parsed.at("chave-\xC3\xA9"), "valor");
+    EXPECT_FALSE(parsed.contains("BAD\xC0\xA1"));
+    EXPECT_EQ(parsed.at("A"), "123456789");
+    EXPECT_FALSE(parsed.contains("B"));
+    EXPECT_TRUE(dotenv::parse_values("").empty());
+    EXPECT_TRUE(dotenv::parse_values("\xEF\xBB\xBF").empty());
+}
+
+TEST_F(DotenvTest, OversizedMultilineBindingDoesNotExposeInteriorAssignments) {
+    const auto parsed = dotenv::parse_values(
+        "OVERLONG=\"start\nIN=interior\nend\"\nOK=yes\n",
+        {.max_line_length = 12, .max_key_length = 2});
+    EXPECT_FALSE(parsed.contains("OVERLONG"));
+    EXPECT_FALSE(parsed.contains("IN"));
+    EXPECT_EQ(parsed.at("OK"), "yes");
+}

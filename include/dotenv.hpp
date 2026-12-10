@@ -61,14 +61,15 @@
 
 namespace dotenv {
 
-/// Owned assignments that can be combined with standard map operations.
-using configuration = std::unordered_map<std::string, std::string>;
+/// Owned bindings. A declaration without an assignment maps to std::nullopt.
+using configuration = std::unordered_map<std::string, std::optional<std::string>>;
 
 /// Parse assignments without reading or changing global state.
-configuration parse_values(std::string_view text);
+configuration parse_values(std::string_view text, parse_limits limits = {});
 
 /// Read assignments without changing the process environment or stored values.
-configuration dotenv_values(const std::filesystem::path &path = ".env");
+configuration dotenv_values(const std::filesystem::path &path = ".env",
+                            parse_limits limits = {});
 
 /// Search from start (the current working directory by default) up to the root.
 /// Returns an empty path if the filename is absent.
@@ -80,16 +81,15 @@ std::filesystem::path find_dotenv(const std::filesystem::path &start = {},
 /// file or a file without assignments. Other errors are reported by exception.
 bool load_dotenv(const std::filesystem::path &path = {}, bool replace = false);
 
-inline void errc_to_exception(std::errc error_code, std::string_view value) {
+inline void errc_to_exception(std::errc error_code, std::string_view) {
     switch (error_code) {
     case std::errc::invalid_argument:
-        throw std::invalid_argument("Invalid argument: " + std::string(value));
+        throw std::invalid_argument("Invalid environment variable value");
     case std::errc::result_out_of_range:
-        throw std::out_of_range("Result out of range: " + std::string(value));
+        throw std::out_of_range("Environment variable value out of range");
     default:
-        throw std::runtime_error(std::string("Unknown error: ") +
-                                 std::to_string(int(error_code)) + " " +
-                                 std::string(value));
+        throw std::system_error(std::make_error_code(error_code),
+                                "Cannot convert environment variable value");
     }
 }
 

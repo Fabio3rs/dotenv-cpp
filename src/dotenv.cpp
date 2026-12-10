@@ -169,8 +169,29 @@ env_map) { for (char **env = environ; *env; env++) { std::string env_line(*env);
 #endif
 
 static int load_traditional_implementation(const std::filesystem::path &path,
-                                           int replace, bool apply_system_env)
+                                           int replace, bool apply_system_env,
+                                           dotenv::parse_limits limits = {},
+                                           dotenv_load_stats_t *stats = nullptr)
     noexcept;
+
+static std::filesystem::path path_from_utf8(std::string_view path) {
+#ifdef _WIN32
+    return std::filesystem::path(std::u8string(path.begin(), path.end()));
+#else
+    return std::filesystem::path(path);
+#endif
+}
+
+static int load_utf8(std::string_view path, int replace, bool apply_system_env,
+                     dotenv::parse_limits limits = {},
+                     dotenv_load_stats_t *stats = nullptr) noexcept try {
+    return load_traditional_implementation(path_from_utf8(path), replace,
+                                           apply_system_env, limits, stats);
+} catch (const std::bad_alloc &) {
+    return DOTENV_ERROR_OUT_OF_MEMORY;
+} catch (...) {
+    return DOTENV_ERROR_INVALID_ARGUMENT;
+}
 
 namespace {
 
@@ -182,6 +203,18 @@ struct StoredValue {
 
 std::unordered_map<std::string, StoredValue> envMap;
 std::mutex envMapMutex;
+
+// Call with envMapMutex held when looking up values during resolution.
+std::optional<std::string> process_value(const std::string &key) {
+    if (key.empty() || key.find('\0') != std::string::npos) {
+        return std::nullopt;
+    }
+    if (const char *value = std::getenv(key.c_str())) {
+        return std::string(value);
+    }
+    return std::nullopt;
+}
+
 
 // Call with envMapMutex held. Retain the staged value for explicit reapplication.
 void apply_value(const std::string &key, StoredValue &value, bool replace) {
@@ -215,39 +248,21 @@ auto dotenv_load(const char *path, int replace, int apply_system_env) -> int {
 
 auto dotenv_load_ex(const char *path, const dotenv_load_options_t *options,
                     dotenv_load_stats_t *stats) -> dotenv_error_t {
-    if (path == nullptr) {
-        path = ".env";
-    }
-
-    // Initialize stats if provided
     if (stats != nullptr) {
-        memset(stats, 0, sizeof(*stats));
+        *stats = {};
     }
 
-    // Use default options if not provided
-    dotenv_load_options_t default_opts;
+    dotenv_load_options_t defaults;
     if (options == nullptr) {
-        dotenv_get_default_options(&default_opts);
-        options = &default_opts;
+        dotenv_get_default_options(&defaults);
+        options = &defaults;
     }
-
-    try {
-        int result = dotenv::load_raw(path, options->replace_existing,
-                                      options->apply_to_system != 0);
-
-        if (result < 0) {
-            return static_cast<dotenv_error_t>(result);
-        }
-
-        if (stats != nullptr) {
-            stats->variables_loaded = result;
-            // Additional stats would need implementation in the core library
-        }
-
-        return DOTENV_SUCCESS;
-    } catch (const std::exception &) {
-        return DOTENV_ERROR_INVALID_FORMAT;
-    }
+    const int result = load_utf8(
+        path != nullptr ? path : ".env", options->replace_existing,
+        options->apply_to_system != 0,
+        {options->max_line_length, options->max_key_length,
+         options->max_value_length}, stats);
+    return result < 0 ? static_cast<dotenv_error_t>(result) : DOTENV_SUCCESS;
 }
 
 auto dotenv_load_traditional(const char *path, int replace,
@@ -363,7 +378,7 @@ auto dotenv_save(const char *path) -> dotenv_error_t {
     const char *file_path = (path != nullptr) ? path : ".env";
 
     try {
-        dotenv::save(file_path);
+        dotenv::save_to_file(file_path);
         return DOTENV_SUCCESS;
     } catch (const std::exception &) {
         return DOTENV_ERROR_PERMISSION_DENIED;
@@ -496,17 +511,8 @@ auto dotenv::load_raw(std::string_view path, int replace,
 }
 
 auto dotenv::load_traditional_raw(std::string_view path, int replace,
-                                  bool apply_system_env) noexcept -> int try {
-#ifdef _WIN32
-    const std::filesystem::path file_path{std::u8string(path.begin(), path.end())};
-#else
-    const std::filesystem::path file_path{path};
-#endif
-    return load_traditional_implementation(file_path, replace, apply_system_env);
-} catch (const std::bad_alloc &) {
-    return DOTENV_ERROR_OUT_OF_MEMORY;
-} catch (...) {
-    return DOTENV_ERROR_INVALID_ARGUMENT;
+                                  bool apply_system_env) noexcept -> int {
+    return load_utf8(path, replace, apply_system_env);
 }
 
 auto dotenv::load_with_status(std::string_view path, int replace,
@@ -563,12 +569,21 @@ auto dotenv::load_traditional_with_status(std::string_view path, int replace,
 
 // Implementação tradicional extraída para reutilização
 static int load_traditional_implementation(const std::filesystem::path &path,
-                                           int replace, bool apply_system_env)
-    noexcept {
+                                           int replace, bool apply_system_env,
+                                           dotenv::parse_limits limits,
+                                           dotenv_load_stats_t *stats) noexcept {
     try {
-        auto [assignments, count] = dotenv::detail::read_values(path);
+        auto file = dotenv::detail::read_bindings(path, limits);
         std::lock_guard<std::mutex> lock(envMapMutex);
+        auto assignments = dotenv::detail::resolve_bindings(
+            file, limits, process_value, replace == 0);
+        if (stats != nullptr) {
+            *stats = file.stats;
+        }
         for (auto &[key, data] : assignments) {
+            if (!data) {
+                continue;
+            }
             auto existing = envMap.find(key);
             if (apply_system_env && !replace && std::getenv(key.c_str())) {
                 if (existing != envMap.end()) {
@@ -580,7 +595,7 @@ static int load_traditional_implementation(const std::filesystem::path &path,
             if (existing == envMap.end()) {
                 existing = envMap.try_emplace(key).first;
                 try {
-                    existing->second.data = std::move(data);
+                    existing->second.data = std::move(*data);
                     if (apply_system_env) {
                         apply_value(key, existing->second, replace != 0);
                     }
@@ -590,7 +605,7 @@ static int load_traditional_implementation(const std::filesystem::path &path,
                 }
             } else if (replace != 0 ||
                        (apply_system_env && existing->second.read_from_process)) {
-                StoredValue replacement{std::move(data),
+                StoredValue replacement{std::move(*data),
                                         existing->second.last_written};
                 if (apply_system_env) {
                     apply_value(key, replacement, true);
@@ -600,7 +615,7 @@ static int load_traditional_implementation(const std::filesystem::path &path,
                 apply_value(key, existing->second, false);
             }
         }
-        return count;
+        return file.stats.variables_loaded;
     } catch (const std::bad_alloc &) {
         return DOTENV_ERROR_OUT_OF_MEMORY;
     } catch (const std::system_error &error) {
@@ -615,6 +630,13 @@ static int load_traditional_implementation(const std::filesystem::path &path,
     } catch (...) {
         return DOTENV_ERROR_INVALID_ARGUMENT;
     }
+}
+
+auto dotenv::dotenv_values(const std::filesystem::path &path,
+                           parse_limits limits) -> configuration {
+    auto file = detail::read_bindings(path, limits);
+    std::lock_guard<std::mutex> lock(envMapMutex);
+    return detail::resolve_bindings(file, limits, process_value);
 }
 
 bool dotenv::load_dotenv(const std::filesystem::path &path, bool replace) {
@@ -676,7 +698,8 @@ auto dotenv::load_legacy(std::string_view path,
         bool apply_to_env =
             (options.apply_to_process == process_env_apply::yes);
 
-        const int result = load_raw(path, replace_flag, apply_to_env);
+        const int result = load_utf8(path, replace_flag, apply_to_env,
+                                     options.limits);
         if (result < 0) {
             return {convert_error_code(result), 0};
         }
@@ -691,22 +714,7 @@ auto dotenv::load_legacy(std::string_view path,
 auto dotenv::load_traditional_legacy(std::string_view path,
                                      const load_options &options) noexcept
     -> std::pair<dotenv::dotenv_error, int> {
-    try {
-        int replace_flag =
-            (options.overwrite_policy == overwrite::replace) ? 1 : 0;
-        bool apply_to_env =
-            (options.apply_to_process == process_env_apply::yes);
-
-        int result = load_traditional_raw(path, replace_flag, apply_to_env);
-
-        if (result < 0) {
-            return {convert_error_code(result), 0};
-        }
-
-        return {dotenv::dotenv_error::success, result};
-    } catch (const std::exception &) {
-        return {dotenv::dotenv_error::out_of_memory, 0};
-    }
+    return load_legacy(path, options);
 }
 
 #ifdef DOTENV_SIMD_ENABLED
@@ -815,15 +823,25 @@ auto dotenv::contains(std::string_view key) -> bool {
 }
 
 void dotenv::save_to_file(std::string_view path) {
-    std::ofstream output_file{std::string(path)};
-    if (!output_file.is_open()) {
-        throw std::runtime_error("Cannot create output file: " +
-                                 std::string(path));
+    std::vector<std::pair<std::string, std::string>> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(envMapMutex);
+        snapshot.reserve(envMap.size());
+        for (const auto &[key, value] : envMap) {
+            snapshot.emplace_back(key, value.data);
+        }
     }
 
-    std::lock_guard<std::mutex> lock(envMapMutex);
-    for (const auto &[key, value] : envMap) {
-        output_file << key << "=" << value.data << "\n";
+    std::ofstream output(path_from_utf8(path), std::ios::binary);
+    if (!output) {
+        throw std::runtime_error("Cannot open dotenv output file");
+    }
+    for (const auto &[key, value] : snapshot) {
+        detail::write_assignment(output, key, value);
+    }
+    output.close();
+    if (!output) {
+        throw std::runtime_error("Cannot write dotenv output file");
     }
 }
 
@@ -843,9 +861,7 @@ dotenv::value_expected(std::string_view key) {
 
 void dotenv::set(std::string_view key, std::string_view value,
                  overwrite overwrite_policy) {
-    if (key.empty() || key.find('=') != std::string_view::npos ||
-        key.find('\0') != std::string_view::npos ||
-        value.find('\0') != std::string_view::npos) {
+    if (!detail::valid_key(key) || value.find('\0') != std::string_view::npos) {
         throw std::invalid_argument("Invalid environment variable key or value");
     }
     std::lock_guard<std::mutex> lock(envMapMutex);
