@@ -31,7 +31,7 @@ jobs:
             -DDOTENV_ENABLE_TESTS=ON -DDOTENV_BUILD_SHARED=${{ matrix.shared }} \
             -DDOTENV_ENABLE_CPP23_TESTS=${{ matrix.cpp23 }} -DDOTENV_FORCE_CPP23=${{ matrix.cpp23 }}
           cmake --build build --parallel
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build --output-on-failure --no-tests=error
 
   windows:
     name: MSVC ${{ matrix.shared == 'ON' && 'shared' || 'static' }}
@@ -46,7 +46,7 @@ jobs:
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DDOTENV_ENABLE_TESTS=ON -DDOTENV_BUILD_SHARED=${{ matrix.shared }}
           cmake --build build --config Release --parallel
-          ctest --test-dir build -C Release --output-on-failure
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
       - name: Build ZIP
         run: cpack --config build/CPackConfig.cmake -C Release -G ZIP -B artifacts
       - uses: actions/upload-artifact@v4
@@ -70,6 +70,7 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/usr/src/googletest
           cmake --build build --parallel
           cd build
+          ctest -N | grep -E 'Total Tests: [1-9][0-9]*'
           ctest --output-on-failure
 
   sanitizers:

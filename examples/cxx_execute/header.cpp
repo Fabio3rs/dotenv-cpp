@@ -1,4 +1,4 @@
-#!/usr/bin/env -S cxx_execute --package=dotenv
+#!/usr/bin/env -S cxx_execute
 
 #include <dotenv.hpp>
 #include <iostream>

@@ -1,6 +1,5 @@
-#!/usr/bin/env -S cxx_execute --modules --auto-link
+#!/usr/bin/env -S cxx_execute
 
-#include <filesystem>
 #include <iostream>
 
 import dotenv;

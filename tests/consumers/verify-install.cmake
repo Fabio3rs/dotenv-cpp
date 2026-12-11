@@ -17,6 +17,10 @@ file(COPY "${SOURCE}/tests/consumers/" DESTINATION "${work}/src")
 
 set(config_arg)
 set(ctest_config_arg)
+set(ctest_required_arg)
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+    set(ctest_required_arg --no-tests=error)
+endif()
 if(CONFIG)
     set(config_arg --config "${CONFIG}")
     set(ctest_config_arg -C "${CONFIG}")
@@ -31,7 +35,7 @@ set(common
     "-DCMAKE_CXX_COMPILER=${CXX}"
     "-DCMAKE_C_FLAGS=${C_FLAGS}"
     "-DCMAKE_CXX_FLAGS=${CXX_FLAGS}"
-    "-Ddotenv_DIR=${prefix}/${LIBDIR}/cmake/dotenv")
+    "-DCMAKE_PREFIX_PATH=${prefix}")
 if(PLATFORM)
     list(APPEND common -A "${PLATFORM}")
 endif()
@@ -47,13 +51,13 @@ run("${CMAKE_COMMAND}" ${common} -B "${work}/build"
     "-DDOTENV_CONSUMER_EXPECTED=${EXPECTED}")
 run("${CMAKE_COMMAND}" --build "${work}/build" ${config_arg})
 run("${CMAKE_COMMAND}" -E chdir "${work}/build" "${CTEST}"
-    ${ctest_config_arg} --output-on-failure)
+    ${ctest_config_arg} --output-on-failure ${ctest_required_arg})
 
 run("${CMAKE_COMMAND}" ${common} -B "${work}/build-c"
     -DDOTENV_CONSUMER_C_ONLY=ON)
 run("${CMAKE_COMMAND}" --build "${work}/build-c" ${config_arg})
 run("${CMAKE_COMMAND}" -E chdir "${work}/build-c" "${CTEST}"
-    ${ctest_config_arg} --output-on-failure)
+    ${ctest_config_arg} --output-on-failure ${ctest_required_arg})
 
 if(NOT MODULES)
     execute_process(COMMAND "${CMAKE_COMMAND}" ${common} -B "${work}/negative"
